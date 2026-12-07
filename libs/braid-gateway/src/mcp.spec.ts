@@ -10,10 +10,12 @@ import type { FragmentManifest } from './registry.js';
 /**
  * MCP servers through the gateway, over real HTTP on both sides: the official MCP client talks to a
  * gateway served by the Node binding, which forwards `/__braid/frag/tools/*` to an MCP server built
- * with the official SDK. Nothing MCP-specific in the gateway — a manifest with `streaming: true`.
+ * with the official SDK, registered as `kind: 'mcp'`.
  */
 
-const TIMEOUT_MS = 150;
+// Every request must beat it, initialize and discover included, so it is well above what handling
+// one takes on a loaded CI runner; the waits that prove a stream outlives it are multiples of it.
+const TIMEOUT_MS = 600;
 const cleanup: (() => Promise<void> | void)[] = [];
 
 afterEach(async () => {
@@ -36,7 +38,7 @@ async function setup(
   const probe = await startMcpProbe(probeOptions);
   cleanup.push(() => probe.close());
   const gateway = createGateway({
-    registry: [{ id: 'tools', endpoint: probe.url, streaming: true, timeoutMs: TIMEOUT_MS, ...manifest }],
+    registry: [{ id: 'tools', endpoint: probe.url, kind: 'mcp', timeoutMs: TIMEOUT_MS, ...manifest }],
     ...gatewayOptions,
   });
   const middleware = toNodeMiddleware(gateway);
@@ -102,6 +104,8 @@ describe('MCP through the gateway', () => {
       await new Promise((resolve) => setTimeout(resolve, TIMEOUT_MS * 2));
       await probe.notify('late news');
       await until(() => notes.includes('late news'));
+      // on the stream it opened, not a reconnect after the gateway cut it
+      expect(probe.requests.filter((request) => request.method === 'GET')).toHaveLength(1);
 
       await transport.terminateSession();
       expect(probe.requests.at(-1)).toMatchObject({ method: 'DELETE', headers: { 'mcp-session-id': sessionId } });
@@ -225,6 +229,7 @@ describe('MCP through the gateway', () => {
       await client.connect(transport);
       await client.callTool({ name: 'echo', arguments: {} });
 
+      expect(probe.requests.length).toBeGreaterThan(1);
       for (const request of probe.requests) expect(request.headers.authorization).toBe('Bearer host-minted');
     });
   });

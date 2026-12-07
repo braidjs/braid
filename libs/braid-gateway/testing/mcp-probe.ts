@@ -78,7 +78,9 @@ export async function startMcpProbe(options: McpProbeOptions): Promise<McpProbe>
       return session.transport.handleRequest(request);
     }
     // a request with no session must be an initialize; anything else — a 2026-07-28 request among
-    // them — is refused with an empty 400, which is what tells a client to fall back
+    // them — is refused with an empty 400, which the spec says tells a client to fall back. That is
+    // this probe standing in for a 2025-era server, not one: the test proves the gateway passes the
+    // answer through, not how any particular older server words it
     if (request.method !== 'POST') return new Response(null, { status: 400 });
     const body = await request.clone().json().catch(() => null);
     if (!body || body.method !== 'initialize') return new Response(null, { status: 400 });

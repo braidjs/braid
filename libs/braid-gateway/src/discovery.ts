@@ -64,6 +64,8 @@ export interface DiscoveryEntry {
   src?: string;
   /** Present only when `includeEndpoints` is on (or in development). */
   endpoint?: string;
+  /** `'mcp'` for an MCP server, reached at `mount` by an MCP client rather than composed. Absent for a fragment. */
+  kind?: 'mcp';
 }
 
 export interface DiscoveryPage {
@@ -142,7 +144,8 @@ export function createDiscoveryHandler(
       if (appdEnabled && url.pathname.startsWith(appdPath)) {
         const requested = url.pathname.slice(appdPath.length).replace(/^\//, '');
         const { status, body } = appdResponse({
-          manifests: visible,
+          // an App Directory lists apps a desktop agent can open; an MCP server is not one
+          manifests: visible.filter((manifest) => manifest.kind !== 'mcp'),
           origin: url.origin,
           ...(requested ? { appId: safeDecode(requested) } : {}),
         });
@@ -200,6 +203,7 @@ function toEntry(
   if (manifest.contractVersion) entry.contractVersion = manifest.contractVersion;
   if (manifest.pierce?.length) entry.pierce = [...manifest.pierce];
   if (manifest.src) entry.src = manifest.src;
+  if (manifest.kind) entry.kind = manifest.kind;
   if (includeEndpoints && typeof manifest.endpoint === 'string') entry.endpoint = manifest.endpoint;
 
   return entry;

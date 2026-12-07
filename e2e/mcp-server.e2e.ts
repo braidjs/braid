@@ -10,11 +10,12 @@ import { bundleModule, launch } from './harness.js';
 /**
  * The official MCP client, in Chromium, reaching MCP servers through the gateway that serves the
  * page: `/__braid/frag/tools/mcp` is a server of the 2025-11-25 era (sessions, the standalone GET
- * stream, DELETE), `/__braid/frag/modern/mcp` one of the 2026-07-28 era. Both are ordinary
- * manifests with `streaming: true`.
+ * stream, DELETE), `/__braid/frag/modern/mcp` one of the 2026-07-28 era. Both are registered as
+ * `kind: 'mcp'`.
  */
 
-const TIMEOUT_MS = 200;
+// above what handling any one request takes with Chromium sharing the runner
+const TIMEOUT_MS = 600;
 
 let browser: Browser;
 let page: Page;
@@ -41,8 +42,8 @@ beforeAll(async () => {
     createGateway({
       mode: 'production',
       registry: [
-        { id: 'tools', endpoint: sessioned.url, streaming: true, timeoutMs: TIMEOUT_MS },
-        { id: 'modern', endpoint: modern.url, streaming: true, timeoutMs: TIMEOUT_MS },
+        { id: 'tools', endpoint: sessioned.url, kind: 'mcp', timeoutMs: TIMEOUT_MS },
+        { id: 'modern', endpoint: modern.url, kind: 'mcp', timeoutMs: TIMEOUT_MS },
       ],
     }),
   );
@@ -96,6 +97,7 @@ describe('MCP servers through the gateway, from the browser', () => {
     await page.waitForTimeout(TIMEOUT_MS * 2);
     await sessioned.notify('late news');
     await page.waitForFunction(() => window.mcp.notes.includes('late news'));
+    expect(sessioned.requests.filter((request) => request.method === 'GET')).toHaveLength(1);
 
     await page.evaluate(() => window.mcp.terminate());
     expect(sessioned.closedSessions).toEqual([sessionId]);
