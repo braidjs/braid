@@ -1,0 +1,99 @@
+# First-class A2UI and MCP Apps across core, gateway and sdui — plan
+
+Status: approved 2026-12-07 — P1–P2 in progress, P3–P5 to do · Speaks: [A2UI v1.0](https://a2ui.org/specification/v1.0-a2ui/),
+[MCP Apps 2026-01-26](https://github.com/modelcontextprotocol/ext-apps) (`io.modelcontextprotocol/ui`) · Builds on:
+the untrusted tier in `@braidlabs/core`, `@braidlabs/gateway`, `@braidlabs/sdui` (see `sdui-cms-plan.md`)
+
+## Two protocols, one boundary
+
+- **A2UI** is UI as data: a surface of catalog components, a data model, actions back. `@braidlabs/sdui`
+  already implements v1.0 — the projector, prerendered variants and `<a2ui-surface>`.
+- **MCP Apps** is UI as HTML: a tool names a `ui://` resource of type `text/html;profile=mcp-app`; the
+  host renders it in a sandboxed frame on an origin of its own and speaks JSON-RPC to it over
+  `postMessage` (`ui/initialize`, `ui/notifications/tool-input`, `…/tool-result`, `tools/call`,
+  `ui/notifications/size-changed`, `ui/open-link`, `ui/message`, `ui/resource-teardown`, …).
+- Upstream already joins them: A2UI over MCP carries `application/a2ui+json` in a tool result, and the
+  A2UI MCP catalog has an `McpApp` component that embeds an MCP App in a surface.
+
+Not WebMCP (a page offering its own tools to an agent in the browser), which was rejected in October.
+MCP Apps is the other direction: a server's UI, rendered by the host.
+
+What Braid adds that the official SDKs do not: **version skew** (each MCP client gets A2UI projected to
+the catalog it can draw), **composition** (an agent's surface holds another team's fragment, or an MCP
+App), and **isolation by default** (a sandbox origin served by a stateless gateway).
+
+## What exists
+
+- `core`'s untrusted tier is a visible cross-origin frame, refusing `allow-same-origin` and top
+  navigation, checking `event.source` (`libs/core/src/realm/sandbox-realm.ts`). It requires a URL —
+  `srcdoc` and `blob:` are refused — speaks Weave over a port, and has no auto-height.
+- The gateway's per-fragment `timeoutMs` (default 1500 ms) aborts the whole response, body included,
+  so a server-sent event stream through `/__braid/frag/*` is cut off.
+- `sdui` has no transport binding; `callAgentFunction` is recognised by the projector and never sent.
+
+## Phases
+
+### P1 — Gateway foundation
+
+- A manifest can declare `streaming: true`: `timeoutMs` then bounds the time to response headers, not
+  the body, which flows until the endpoint ends it or the client goes away.
+- `sandboxOrigin`: the gateway serves the MCP Apps sandbox proxy at `/__braid/sandbox` on that origin
+  only; on any other it is a 404. No cookies, `frame-ancestors` limited to the host origins, nothing
+  stored.
+
+### P2 — The MCP App host in core (`@braidlabs/core/mcp-app`)
+
+- `<mcp-app>`: given a proxy URL, the resource's HTML and its `_meta.ui`, it frames the proxy through the
+  untrusted tier's origin checks, hands the HTML over per the spec's proxy handshake, and hosts the view:
+  `ui/initialize` with a minimal `hostContext` (theme, locale, time zone, container size), tool input
+  and result, `size-changed` → frame height, `tools/call` and `resources/read` to a host handler with an
+  allowlist and `visibility` enforced, `ui/open-link` (http/https only) and `ui/message` as cancelable
+  events, `ui/resource-teardown` with a bounded wait on removal.
+- The proxy page ships as an asset of the subpath, so a host without the gateway serves it from any
+  static origin. The inner frame is opaque (`allow-scripts` only) by default; the CSP it runs under is
+  built from `_meta.ui.csp`.
+- Its own small JSON-RPC host, not `@modelcontextprotocol/ext-apps/app-bridge`, which would bring zod
+  and the MCP SDKs into a package with no dependencies. Conformance is proven in Chromium against the
+  official view SDK (`App`), a dev dependency.
+
+### P3 — Gateway MCP proxy (`/__braid/mcp/:id`)
+
+Registry manifests with `kind: 'mcp'`; Streamable HTTP forwarded with access rules and credential
+scoping; `Mcp-Session-Id` passes through; nothing stored. The browser uses the official MCP SDK client
+against it.
+
+### P4 — A2UI over MCP (`@braidlabs/sdui/a2ui`)
+
+Pure functions: renderer capabilities from MCP `initialize` (`capabilities.a2ui.rendererCapabilities`)
+or `tools/call` `_meta.a2ui`, and a `CallToolResult` per renderer through the projector, with a text
+fallback. `<a2ui-surface>` accepts a tool result and sends actions back as `tools/call`; the web renderer
+sends `callAgentFunction` for functions it lacks.
+
+### P5 — `McpApp` in the web renderer
+
+The upstream MCP catalog's `McpApp`, drawn by `<mcp-app>`; `allowedTools` enforced; a tool call with no
+MCP client becomes an A2UI action named after the tool, `ui/message` an `a2ui.mcpAppMessage` action;
+`data.paths` sync both ways.
+
+## Later
+
+A Braid fragment packed as an MCP App (`braid pack mcp-app` and a guest adapter); the gateway piercing
+A2UI surfaces; contract-versioned `structuredContent`; auto-height for ordinary untrusted fragments.
+
+## Cut
+
+- An MCP client of our own → the official SDK, through the gateway proxy.
+- `ext-apps/app-bridge` in core → a small host of our own, tested against the official view SDK.
+- Tool visibility enforced at the gateway → it cannot tell a view's call from the model's; the host does.
+- Legacy MCP-UI resource types (remote-dom, external URL); A2UI v0.8/v0.9.
+
+## Risks
+
+- The spec gives the inner frame `allow-same-origin`, making every app on one sandbox origin one origin.
+  The default here is an opaque inner frame, as A2UI's own guide does; apps that need `localStorage`
+  need the opt-in, which is allowed only with a per-server sandbox origin (the spec's `domain`).
+- The spec contradicts itself in places (`ui/initialize`'s parameter name, the default `connect-src`,
+  `clipboard-write`) and a draft track is moving: pinned to 2026-01-26 and tested against the SDK.
+- A sandbox origin is a second hostname and certificate in production.
+- Long-lived streams through some serverless bindings may not hold, whatever the gateway does.
+- A2UI's MIME type: written `application/a2ui+json`, `application/json+a2ui` accepted on read.
