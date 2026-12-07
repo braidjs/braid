@@ -1,9 +1,9 @@
 /**
  * The MCP Apps sandbox proxy: the document `<mcp-app>` frames on an origin other than the host's.
  *
- * Keep this file byte-identical to `libs/braid-gateway/src/sandbox-proxy.ts`, which serves the same
- * page from the gateway's sandbox origin; a gateway test compares the two. Neither package depends
- * on the other, so the page is written out twice rather than imported.
+ * Written out twice, byte for byte: `libs/core/src/mcp-app/proxy-html.ts` and
+ * `libs/braid-gateway/src/sandbox-proxy.ts`, which serves it from the gateway's sandbox origin.
+ * Neither package depends on the other; a gateway test fails when the two differ.
  *
  * What it does, and nothing else:
  *

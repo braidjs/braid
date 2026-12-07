@@ -225,7 +225,9 @@ export class McpAppElement extends HTMLElement {
       displayMode: 'inline',
       availableDisplayModes: ['inline'],
       // only a tool as a server lists one: views validate it, and a malformed one fails their initialize
-      ...(this.tool && typeof this.tool.name === 'string' && isObject(this.tool['inputSchema']) ? { toolInfo: { tool: this.tool } } : {}),
+      ...(this.tool && typeof this.tool.name === 'string' && isObject(this.tool['inputSchema']) && (this.tool['inputSchema'] as { type?: unknown }).type === 'object'
+        ? { toolInfo: { tool: this.tool } }
+        : {}),
     };
   }
 }

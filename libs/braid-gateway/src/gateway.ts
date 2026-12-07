@@ -2116,26 +2116,6 @@ const FETCH_DECODED_CODINGS = new Set(['gzip', 'x-gzip', 'deflate', 'br']);
 const HOP_BY_HOP_HEADERS = ['connection', 'keep-alive', 'proxy-connection', 'transfer-encoding', 'te', 'trailer', 'upgrade', 'proxy-authenticate', 'proxy-authorization'];
 
 /**
- * An endpoint's response with headers that describe what the gateway will actually send.
- *
- * Hop-by-hop headers always go, with any the endpoint's `connection` names. And when the platform
- * `fetch` produced the response (`decodedByFetch`), the body was decoded but `content-encoding` and
- * `content-length` still describe the bytes on the wire. Forwarded as they are, the client gets a
- * body it cannot decode and — worse, on Node, which writes whatever bytes it is given — more bytes
- * than the declared length on a keep-alive connection. The surplus is read as the start of the
- * *next* response on that socket, so a different request fails. So for a coding `fetch` decodes,
- * both go and the server frames the body itself; any other coding is refused (below). An identity
- * response keeps its length. (The Node binding also refuses to write past a declared length,
- * whatever produced it.)
- *
- * Only what the platform `fetch` returned: a function endpoint hands over its own bytes and is
- * trusted to describe them — one that wraps `fetch` must drop these headers itself. On Workers,
- * which would re-encode a passed-through body, this costs the compression of that one hop.
- *
- * Where the codings could not be pinned (`codingsPinned` false: a browser, which forbids setting
- * `accept-encoding`), the browser asked for them and decodes all it asked for, so none is refused.
- */
-/**
  * The abort signal of a streaming namespace fetch: it fires when the endpoint has not sent its
  * headers within `timeoutMs`, or when the caller goes away — before the headers or after, since a
  * stream nobody reads would otherwise run as long as the endpoint keeps writing.
@@ -2170,6 +2150,26 @@ function headersBudget(timeoutMs: number, callerSignal: AbortSignal | undefined)
   };
 }
 
+/**
+ * An endpoint's response with headers that describe what the gateway will actually send.
+ *
+ * Hop-by-hop headers always go, with any the endpoint's `connection` names. And when the platform
+ * `fetch` produced the response (`decodedByFetch`), the body was decoded but `content-encoding` and
+ * `content-length` still describe the bytes on the wire. Forwarded as they are, the client gets a
+ * body it cannot decode and — worse, on Node, which writes whatever bytes it is given — more bytes
+ * than the declared length on a keep-alive connection. The surplus is read as the start of the
+ * *next* response on that socket, so a different request fails. So for a coding `fetch` decodes,
+ * both go and the server frames the body itself; any other coding is refused (below). An identity
+ * response keeps its length. (The Node binding also refuses to write past a declared length,
+ * whatever produced it.)
+ *
+ * Only what the platform `fetch` returned: a function endpoint hands over its own bytes and is
+ * trusted to describe them — one that wraps `fetch` must drop these headers itself. On Workers,
+ * which would re-encode a passed-through body, this costs the compression of that one hop.
+ *
+ * Where the codings could not be pinned (`codingsPinned` false: a browser, which forbids setting
+ * `accept-encoding`), the browser asked for them and decodes all it asked for, so none is refused.
+ */
 function forwardable(response: Response, decodedByFetch: boolean, codingsPinned = true): Response {
   const encoding = response.headers.get('content-encoding');
   const connection = response.headers.get('connection');

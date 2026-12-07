@@ -198,6 +198,16 @@ describe('McpAppSession', () => {
     expect(openLink).toHaveBeenCalledExactlyOnceWith('https://example.com/a');
   });
 
+  it('without a link handler, opens the link in a new tab that cannot reach this page', async () => {
+    const open = vi.spyOn(window, 'open').mockReturnValue(null);
+    const { initialize, request } = make();
+    await initialize();
+    expect((await request('ui/open-link', { url: 'https://example.com/b' }))['result']).toEqual({});
+    expect((await request('ui/open-link', { url: 'javascript:alert(1)' }))['result']).toEqual({ isError: true });
+    expect(open).toHaveBeenCalledExactlyOnceWith('https://example.com/b', '_blank', 'noopener,noreferrer');
+    open.mockRestore();
+  });
+
   it('passes ui/message to the handler, and refuses it without one', async () => {
     const message = vi.fn();
     const withHandler = make({}, { message });

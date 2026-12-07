@@ -240,6 +240,15 @@ describe('<mcp-app> with the official MCP Apps SDK', () => {
     await page.close();
   });
 
+  it('leaves out a tool the view would refuse, rather than failing its initialize', async () => {
+    const page = await hostPage();
+    await page.evaluate(() => (window as unknown as { mount(o: unknown): void }).mount({ tool: { name: 'both', inputSchema: {} } }));
+    const view = await viewFrame(page);
+    await page.waitForFunction(() => (window as unknown as { events: unknown[][] }).events.some((e) => e[0] === 'initialized'));
+    expect(await view.evaluate(() => (window as unknown as Probe).probe.app.getHostContext())).not.toHaveProperty('toolInfo');
+    await page.close();
+  });
+
   it('bridges sizing, tool calls, resources, links and messages — and refuses what it should', async () => {
     const page = await hostPage();
     await page.evaluate(() => (window as unknown as { mount(): void }).mount());
