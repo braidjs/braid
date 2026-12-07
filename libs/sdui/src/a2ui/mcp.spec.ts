@@ -785,4 +785,24 @@ describe('the reserved tools', () => {
       });
     }
   });
+
+  it('structuredContent binds to the surface the tool names when the result does not, the result’s own first', () => {
+    const tool = { name: 'show_order', inputSchema: { type: 'object' }, _meta: { [A2UI_MCP_EXTENSION]: { structuredContentSurfaceId: 'order' } } };
+    const create = { version: '1.0', createSurface: { surfaceId: 'order', catalogId: A2UI_BASIC_CATALOG_ID } };
+    const bare = a2uiToolResult({ text: 't', messages: [create], structuredContent: { total: 3 } });
+    expect(a2uiMessagesFromToolResult(bare).messages).toEqual([create]);
+    expect(a2uiMessagesFromToolResult(bare, tool).messages.at(-1)).toEqual({
+      version: '1.0',
+      updateDataModel: { surfaceId: 'order', path: '/', value: { total: 3 } },
+    });
+    const named = a2uiToolResult({
+      text: 't',
+      messages: [create, { ...create, createSurface: { ...create.createSurface, surfaceId: 'receipt' } }],
+      structuredContent: { total: 3 },
+      structuredContentSurfaceId: 'receipt',
+    });
+    expect(a2uiMessagesFromToolResult(named, tool).messages.at(-1)).toMatchObject({
+      updateDataModel: { surfaceId: 'receipt' },
+    });
+  });
 });

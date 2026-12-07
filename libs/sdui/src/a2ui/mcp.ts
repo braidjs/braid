@@ -376,15 +376,17 @@ function isA2uiMimeType(value: unknown): boolean {
 /**
  * The A2UI messages in a tool's result, in the extension's order: `_meta["org.a2ui/ui"].messages`,
  * then each `application/a2ui+json` resource, then `structuredContent` as the root data of the
- * surface `_meta["org.a2ui/ui"].structuredContentSurfaceId` names. (The extension also binds it to
- * the one surface a call's layout template declares; templates are not read here, so a result that
- * does not name its surface leaves `structuredContent` for whoever called the tool.)
+ * surface the result's `_meta["org.a2ui/ui"].structuredContentSurfaceId` names, or else the one
+ * the tool's own (from `tools/list`, given as `tool`) names. (The extension also binds it to the
+ * one surface a call's layout template declares; templates are not read here, so a result that
+ * names no surface leaves `structuredContent` for whoever called the tool.)
  *
  * A failed call (`isError`), or one not yet complete (`input_required`), has none. Resources meant
  * for the model only (`audience` without `"user"`) are not drawn.
  */
 export function a2uiMessagesFromToolResult(
   result: unknown,
+  tool?: unknown,
 ): ToolResultMessages {
   const messages: unknown[] = [];
   const errors: A2uiError[] = [];
@@ -477,7 +479,11 @@ export function a2uiMessagesFromToolResult(
 
   const structured = result['structuredContent'];
   if (isRecord(structured)) {
-    const named = at(ui, 'structuredContentSurfaceId');
+    const own = at(ui, 'structuredContentSurfaceId');
+    const named =
+      typeof own === 'string'
+        ? own
+        : at(tool, '_meta', A2UI_MCP_EXTENSION, 'structuredContentSurfaceId');
     // Named, or nothing: a guess would replace the whole data model of a surface the result only
     // happened to mention, with data that was meant for the model.
     const target = typeof named === 'string' ? named : undefined;

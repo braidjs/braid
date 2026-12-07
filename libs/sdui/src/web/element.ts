@@ -87,8 +87,11 @@ export interface A2uiSurfaceElement extends HTMLElement {
    * sends goes to the A2UI reserved tools, and their results are applied.
    */
   callTool: ((params: McpToolCallParams) => Promise<unknown>) | null;
-  /** Applies a `CallToolResult`'s A2UI; resolves once it is applied. */
-  pushToolResult(result: unknown): Promise<void>;
+  /**
+   * Applies a `CallToolResult`'s A2UI; resolves once it is applied. `tool`, the tool as
+   * `tools/list` gave it, names the surface `structuredContent` binds to when the result does not.
+   */
+  pushToolResult(result: unknown, tool?: unknown): Promise<void>;
   /**
    * The `_meta` for the host's own `tools/call` to the element's server: this renderer's
    * capabilities, and the data models it would attach to its own calls.
@@ -281,8 +284,8 @@ export function defineA2uiSurface(
       this.#push(messages, false);
     }
 
-    pushToolResult(result: unknown): Promise<void> {
-      return this.#hydrate(result, { refused: 0, tool: true });
+    pushToolResult(result: unknown, tool?: unknown): Promise<void> {
+      return this.#hydrate(result, { refused: 0, tool: true }, tool);
     }
 
     requestMeta(): Record<string, unknown> {
@@ -330,8 +333,8 @@ export function defineA2uiSurface(
     }
 
     /** A tool result's A2UI, through the queue; resolves once applied. */
-    #hydrate(result: unknown, origin: Origin): Promise<void> {
-      const { messages, errors } = a2uiMessagesFromToolResult(result);
+    #hydrate(result: unknown, origin: Origin, tool?: unknown): Promise<void> {
+      const { messages, errors } = a2uiMessagesFromToolResult(result, tool);
       for (const error of errors) this.#refuse(error, origin);
       return this.#enqueue(
         messages.map((raw) => () => this.#take(raw, origin)),
