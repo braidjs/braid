@@ -18,6 +18,8 @@ const isObject = (value: unknown): value is object => value !== null && typeof v
 const STYLES = ':host{display:block;position:relative;overflow:hidden}';
 const DEFAULT_MAX_HEIGHT = 10_000;
 const DEFAULT_TEARDOWN_MS = 500;
+/** Under the proxy's 8,000,000-character message limit, leaving room for the policy around it. */
+const MAX_HTML_CHARS = 7_900_000;
 
 /**
  * `<mcp-app>`: an MCP App view, hosted inline.
@@ -76,7 +78,7 @@ export class McpAppElement extends HTMLElement {
 
   connectedCallback(): void {
     if (this.#abort) return;
-    // after the current task, so properties set right after `append` are seen
+    // in a microtask, so properties set in the same synchronous run as `append` are seen
     queueMicrotask(() => {
       if (this.isConnected && !this.#abort) void this.#mount();
     });
@@ -106,6 +108,7 @@ export class McpAppElement extends HTMLElement {
     const name = resource?.uri ?? 'mcp-app';
     const abort = new AbortController();
     this.#abort = abort;
+    this.#closing = false;
 
     try {
       if (!this.proxy || !resource || typeof resource.html !== 'string' || !handler) {
@@ -113,6 +116,13 @@ export class McpAppElement extends HTMLElement {
           fragmentId: name,
           stage: 'slot-config',
           fixHint: 'set proxy (the sandbox URL), resource ({ html, meta }) and handler, then append the element',
+        });
+      }
+      if (resource.html.length > MAX_HTML_CHARS) {
+        throw new BraidError(`the MCP App resource is ${resource.html.length} characters, over the ${MAX_HTML_CHARS} the sandbox takes`, {
+          fragmentId: name,
+          stage: 'slot-config',
+          fixHint: 'an MCP App is one document: load large assets from its declared resourceDomains instead of inlining them',
         });
       }
       const policy = mcpAppPolicy(resource.meta?.csp, name);
@@ -172,9 +182,10 @@ export class McpAppElement extends HTMLElement {
     }
   }
 
+  /** `mcp-app:error`, then `mcp-app:closed`: a listener cleaning up on `closed` has seen why. */
   #fail(error: unknown): void {
-    this.#dispose();
     this.dispatchEvent(new CustomEvent('mcp-app:error', { detail: error }));
+    this.#dispose();
   }
 
   #dispose(): void {

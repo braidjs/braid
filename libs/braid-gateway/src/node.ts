@@ -230,7 +230,13 @@ export function toNodeUpgradeHandler(
 ): (req: IncomingMessage, socket: Duplex, head: Buffer) => void {
   return (req, socket, head) => {
     void (async () => {
-      const target = await gateway.resolveUpgrade(nodeRequestToWebRequest(req, { bodyless: true }));
+      const request = nodeRequestToWebRequest(req, { bodyless: true });
+      // the sandbox origin: no socket, and not the app's either
+      if (gateway.refusesUpgrade(request)) {
+        socket.destroy();
+        return;
+      }
+      const target = await gateway.resolveUpgrade(request);
 
       if (!target) {
         if (next) next(req, socket, head);

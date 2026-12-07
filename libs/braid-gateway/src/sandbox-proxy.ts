@@ -17,8 +17,11 @@
  *    granted (the `allow` param).
  * 3. Relays JSON-RPC between the port and the inner frame, as plain JSON copies of bounded size.
  *    `ui/notifications/sandbox-*` messages are this link's own and are never relayed.
- * 4. Removes the inner frame if it loads a second document — a navigation away from the resource,
- *    which the policy cannot follow — and tells the host.
+ * 4. Removes the inner frame when it finishes loading a second document — a navigation away from
+ *    the resource, which the policy cannot follow — and tells the host. Best effort: a navigation
+ *    that never commits a document (a 204) or never finishes loading is not seen, and a navigation
+ *    carries its URL out whatever happens next. The policy bounds what an app loads and connects to;
+ *    it is not a boundary against an app sending data away by navigating.
  *
  * The page holds no secret and stores nothing: framing it from anywhere gives the framer a sandbox
  * it controls, and no more. The outer frame is itself opaque (core never grants it
@@ -56,16 +59,13 @@ export const MCP_APP_PROXY_HTML = `<!doctype html>
   const escapeAttribute = (value) =>
     value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
-  // The policy is the first element the parser sees, so it lands in the head ahead of anything that
-  // could run or load. A doctype keeps its place in front of it only when nothing but HTML
-  // whitespace precedes it: a comment can be closed early ("<!-->") with live markup after it, and a
-  // character the parser does not count as whitespace (U+00A0, U+FEFF) starts the body, where a
-  // policy meta is ignored. Anything else gets the policy at the very start, in quirks mode.
-  const withPolicy = (html, policy) => {
-    const meta = '<meta http-equiv="Content-Security-Policy" content="' + escapeAttribute(policy) + '">';
-    const lead = /^[\\t\\n\\f\\r ]*<!doctype[^>]*>/i.exec(html);
-    return lead ? lead[0] + meta + html.slice(lead[0].length) : meta + html;
-  };
+  // A doctype of our own and then the policy, ahead of every byte of the app's: the policy lands in
+  // the head before anything can run or load, whatever the app's document starts with. Finding the
+  // app's own doctype is not attempted — a comment can be closed early ("<!-->") with live markup
+  // after it, and a character the parser does not count as whitespace (U+00A0) starts the body,
+  // where a policy meta is ignored. The app's doctype, now late, is a parse error the parser drops.
+  const withPolicy = (html, policy) =>
+    '<!doctype html><meta http-equiv="Content-Security-Policy" content="' + escapeAttribute(policy) + '">' + html;
 
   const mount = (params) => {
     if (params === null || typeof params !== 'object') return;

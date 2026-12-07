@@ -39,9 +39,31 @@ function assertOrigin(value: unknown, what: string): string {
   return value;
 }
 
+/** A `Host` value as `hostname` and the port as written (`''` for none), or null when it is not one. */
+function parseHost(value: string): { hostname: string; port: string } | null {
+  try {
+    const url = new URL(`http://${value}`);
+    // a host and an optional port, nothing more
+    if (url.username || url.password || url.pathname !== '/' || url.search || url.hash) return null;
+    const port = /:(\d+)$/.exec(value)?.[1];
+    return { hostname: url.hostname.replace(/\.$/, ''), port: port === undefined ? '' : String(Number(port)) };
+  } catch {
+    return null;
+  }
+}
+
 export function createSandbox(options: SandboxOptions | undefined, basePath: string, trustForwardedHeaders: boolean) {
   const path = `${basePath}${BRAID_SANDBOX_PATH}`;
   const origin = options === undefined ? null : assertOrigin(options.origin, 'sandbox.origin');
+  /**
+   * What is matched: the hostname, and the port only when the origin names one. Not the scheme, and
+   * not a default port: behind a proxy that ends TLS the gateway sees `http:`, and a forwarded host
+   * may carry `:443`. Every request to the sandbox's hostname is the sandbox's — on doubt, it gets
+   * the proxy page or a 404, never the host's content.
+   */
+  const sandbox = origin === null ? null : new URL(origin);
+  const isSandboxHost = (host: { hostname: string; port: string } | null) =>
+    sandbox !== null && host !== null && host.hostname === sandbox.hostname && (sandbox.port === '' || host.port === sandbox.port);
   let headers: Record<string, string> | null = null;
 
   if (options !== undefined) {
@@ -49,10 +71,14 @@ export function createSandbox(options: SandboxOptions | undefined, basePath: str
       throw new Error('braid-gateway: sandbox.hosts lists the host origins that may frame the sandbox, and is empty');
     }
     const hosts = options.hosts.map((host) => assertOrigin(host, 'sandbox.hosts entry'));
-    if (hosts.includes(origin!)) {
-      throw new Error(
-        `braid-gateway: sandbox.origin "${origin}" is also a host — a sandbox on the host's own origin is not one`,
-      );
+    for (const host of hosts) {
+      const { hostname, port } = new URL(host);
+      if (isSandboxHost({ hostname, port })) {
+        throw new Error(
+          `braid-gateway: sandbox.origin "${origin}" is also a host ("${host}") — a sandbox on the host's own origin is not ` +
+            `one. Give the sandbox a hostname of its own${sandbox!.port === '' ? '' : ', or a port no host uses'}.`,
+        );
+      }
     }
     headers = {
       'content-type': 'text/html; charset=utf-8',
@@ -69,12 +95,15 @@ export function createSandbox(options: SandboxOptions | undefined, basePath: str
     };
   }
 
-  /** The origin the user reached this gateway on, as the gateway reads it elsewhere. */
-  function publicOrigin(request: Request, requestUrl: URL): string {
-    if (!trustForwardedHeaders) return requestUrl.origin;
-    const proto = request.headers.get('x-forwarded-proto') ?? requestUrl.protocol.slice(0, -1);
-    const host = request.headers.get('x-forwarded-host') ?? requestUrl.host;
-    return `${proto}://${host}`;
+  /**
+   * The host the user reached this gateway on: the `Host` header, not the request's URL — a request
+   * target of `//elsewhere/…` or an absolute URL makes the URL name another host while the
+   * connection was made to this one. The forwarded host when trusted, its first entry when listed.
+   */
+  function reachedHost(request: Request, requestUrl: URL) {
+    const forwarded = trustForwardedHeaders ? request.headers.get('x-forwarded-host') : null;
+    const value = (forwarded ?? request.headers.get('host') ?? requestUrl.host).split(',')[0]!.trim();
+    return parseHost(value);
   }
 
   const notFound = () =>
@@ -83,14 +112,16 @@ export function createSandbox(options: SandboxOptions | undefined, basePath: str
       headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' },
     });
 
+  function serves(request: Request, requestUrl: URL): boolean {
+    return isSandboxHost(reachedHost(request, requestUrl));
+  }
+
   return {
     /** Whether the request reached the gateway on its sandbox origin. */
-    serves(request: Request, requestUrl: URL): boolean {
-      return origin !== null && publicOrigin(request, requestUrl) === origin;
-    },
+    serves,
     /** A response for the sandbox path, or for anything on the sandbox origin; null otherwise. */
     handle(request: Request, requestUrl: URL): Response | null {
-      const onSandbox = this.serves(request, requestUrl);
+      const onSandbox = serves(request, requestUrl);
       if (requestUrl.pathname !== path) return onSandbox ? notFound() : null;
       if (!onSandbox) return notFound();
       if (request.method !== 'GET' && request.method !== 'HEAD') {

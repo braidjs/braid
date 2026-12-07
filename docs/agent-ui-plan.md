@@ -94,6 +94,18 @@ A2UI surfaces; contract-versioned `structuredContent`; auto-height for ordinary 
   need the opt-in, which is allowed only with a per-server sandbox origin (the spec's `domain`).
 - The spec contradicts itself in places (`ui/initialize`'s parameter name, the default `connect-src`,
   `clipboard-write`) and a draft track is moving: pinned to 2026-01-26 and tested against the SDK.
+- **The app's policy bounds what it loads and connects to; it is not a boundary against sending
+  data away.** An app can navigate its own frame to any URL, carrying data in it, and neither CSP nor
+  the sandbox can stop a frame navigating itself. The proxy removes a frame that finishes loading a
+  second document and reports it, but that is best effort: a navigation answered with a 204, or to a
+  page that never finishes loading, is not seen. Anything a navigated-to page could do, the app could
+  already do through the host. Found in security review, 2026-12-07.
+- **A server chooses its app's network.** `_meta.ui.csp` is the server's word; the host does not
+  narrow it yet. An `allowedCspDomains` option on `<mcp-app>` (the spec's `hostCapabilities.sandbox`)
+  is a follow-up.
+- **Streams have no idle or concurrency limit.** A `streaming` fragment's body holds a connection
+  until it ends or the client leaves. An idle timeout between chunks and a per-fragment cap are a
+  follow-up for the gateway.
 - A sandbox origin is a second hostname and certificate in production.
 - Long-lived streams through some serverless bindings may not hold, whatever the gateway does.
 - A2UI's MIME type: written `application/a2ui+json`, `application/json+a2ui` accepted on read.

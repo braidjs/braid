@@ -238,8 +238,14 @@ createGateway({
 });
 ```
 
+A request is on the sandbox origin when its `Host` (or, with `trustForwardedHeaders`, the first
+`x-forwarded-host`) names the sandbox's hostname — and its port, if `origin` names one. The scheme and
+a default port are not compared, so TLS ending at a proxy, or a forwarded `:443`, cannot make the
+sandbox hostname serve the host's content.
+
 On the sandbox origin the gateway serves the proxy page at `/__braid/sandbox` and **nothing else**:
-pages, fragments, namespaces and sockets are all a 404 there, so the origin never holds anything
+pages, fragments and namespaces are a 404 there and sockets are refused (`toNodeUpgradeHandler`
+destroys them rather than passing them on; other bindings check `gateway.refusesUpgrade(request)`), so the origin never holds anything
 worth reaching. On any other origin the path is a 404. The page is static; an app's HTML reaches it by
 message, never by URL, and nothing is stored.
 

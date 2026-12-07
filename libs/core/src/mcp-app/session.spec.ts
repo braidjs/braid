@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mcpAppFeatures, mcpAppPolicy } from './policy.js';
-import { McpAppSession, type McpAppHandler, type McpAppSessionInit } from './session.js';
+import { MCP_APP_MAX_IN_FLIGHT, McpAppSession, type McpAppHandler, type McpAppSessionInit } from './session.js';
 
 describe('mcpAppPolicy()', () => {
   it('is the reference policy with the secure defaults when nothing is declared', () => {
@@ -235,6 +235,39 @@ describe('McpAppSession', () => {
     expect(performance.now() - started).toBeGreaterThanOrEqual(45);
     await settle();
     expect(received.at(-1)).toMatchObject({ method: 'ui/resource-teardown' });
+  });
+
+  it('tells the view only that the host failed, not why', async () => {
+    const { initialize, request } = make({}, {
+      callTool: async () => {
+        throw new Error('connect ECONNREFUSED http://billing.internal:8443/mcp');
+      },
+    });
+    await initialize();
+    const answer = await request('tools/call', { name: 'both' });
+    expect(answer['error']).toEqual({ code: -32603, message: 'the host could not complete "tools/call"' });
+  });
+
+  it('refuses requests past the in-flight limit instead of holding them', async () => {
+    const release: Array<() => void> = [];
+    const { initialize, request } = make({}, {
+      callTool: () => new Promise((resolve) => release.push(() => resolve({ content: [] }))),
+    });
+    await initialize();
+    const answers = Array.from({ length: MCP_APP_MAX_IN_FLIGHT + 2 }, () => request('tools/call', { name: 'both' }));
+    const refused = await Promise.race([Promise.all(answers.slice(MCP_APP_MAX_IN_FLIGHT)), new Promise((r) => setTimeout(r, 200))]);
+    expect(refused).toEqual([
+      expect.objectContaining({ error: { code: -32000, message: 'too many requests in flight' } }),
+      expect.objectContaining({ error: { code: -32000, message: 'too many requests in flight' } }),
+    ]);
+    release.forEach((done) => done());
+    expect((await answers[0])['result']).toEqual({ content: [] });
+    // and room again once they finish
+    const after = request('tools/call', { name: 'both' });
+    await new Promise((r) => setTimeout(r, 10));
+    release.at(-1)!();
+    release.splice(0).forEach((done) => done());
+    expect(await after).toHaveProperty('result');
   });
 
   it('stops talking once closed', async () => {

@@ -89,6 +89,10 @@ const METHOD_NOT_FOUND = -32601;
 const INVALID_PARAMS = -32602;
 const INTERNAL_ERROR = -32603;
 const INVALID_REQUEST = -32600;
+const TOO_MANY_REQUESTS = -32000;
+
+/** Requests from one view the host works on at once. More are refused, not queued. */
+export const MCP_APP_MAX_IN_FLIGHT = 16;
 
 class RpcError extends Error {
   constructor(
@@ -113,8 +117,10 @@ export function visibleToApp(tool: McpAppTool): boolean {
 
 export class McpAppSession {
   #init: McpAppSessionInit;
+  #answeredInitialize = false;
   #initialized = false;
   #closed = false;
+  #inFlight = 0;
   #queue: JsonRpcMessage[] = [];
   #toolInputSent = false;
   #pendingResult: unknown;
@@ -212,13 +218,25 @@ export class McpAppSession {
     }
     if (!isId(id)) return;
 
+    // A view cannot make the host hold an unbounded number of calls to its server or handlers.
+    if (this.#inFlight >= MCP_APP_MAX_IN_FLIGHT) {
+      this.#post({ jsonrpc: '2.0', id, error: { code: TOO_MANY_REQUESTS, message: 'too many requests in flight' } });
+      return;
+    }
+    this.#inFlight += 1;
     try {
       const result = await this.#request(method, message.params);
       this.#post({ jsonrpc: '2.0', id, result });
     } catch (error) {
-      const code = error instanceof RpcError ? error.code : INTERNAL_ERROR;
-      const text = error instanceof Error ? error.message : String(error);
-      this.#post({ jsonrpc: '2.0', id, error: { code, message: text } });
+      // The host's own failures stay the host's: their messages can name internal URLs and systems,
+      // and the view is untrusted. Only this session's refusals are worded for the view.
+      const refusal = error instanceof RpcError;
+      const reply = refusal
+        ? { code: error.code, message: error.message }
+        : { code: INTERNAL_ERROR, message: `the host could not complete "${method}"` };
+      this.#post({ jsonrpc: '2.0', id, error: reply });
+    } finally {
+      this.#inFlight -= 1;
     }
   }
 
@@ -257,8 +275,6 @@ export class McpAppSession {
         return;
     }
   }
-
-  #answeredInitialize = false;
 
   async #request(method: string, params: unknown): Promise<unknown> {
     if (method === 'ping') return {};

@@ -646,7 +646,11 @@ HTML runs in a second frame sandboxed to `allow-scripts` alone — an opaque ori
 storage or access to the host — under a Content-Security-Policy built from its resource's
 `_meta.ui.csp`: no network, nested frames or remote resources unless declared. The spec's inner frame
 also has `allow-same-origin`; this one does not, so an app that needs `localStorage` will not find it.
-An inner frame that navigates away from its resource is removed, and `mcp-app:error` fires.
+An inner frame seen loading a second document is removed, and `mcp-app:error` fires. That is best
+effort, and the policy is not a boundary against sending data away: a frame can navigate itself to
+any URL, and nothing in the browser stops it. The resource's `_meta.ui.csp` is the server's choice;
+the host does not narrow it yet. At most 16 requests from one view are worked on at once, and a
+handler's own error messages are not passed to the view.
 
 **What the view may do.** `tools/call` reaches `handler.callTool` only for a tool in `tools` whose
 `_meta.ui.visibility` includes `app` (and, if set, in `allowedTools`); anything else is refused

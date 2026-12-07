@@ -468,6 +468,12 @@ export interface BraidGateway {
   resolveUpgrade(request: Request): Promise<UpgradeTarget | null>;
 
   /**
+   * Whether an upgrade must be refused outright rather than passed to the next handler: one that
+   * reached the gateway on its `sandbox` origin, which serves no socket of any kind.
+   */
+  refusesUpgrade(request: Request): boolean;
+
+  /**
    * Reloads the registry source now and swaps in what it returns. Resolves once the new registry
    * is serving; rejects, leaving the current one serving, when the source fails.
    */
@@ -886,6 +892,10 @@ export function createGateway(options: GatewayOptions): BraidGateway {
         case 'fragment':
           return forwardToFragment(request, requestUrl, `${route.pathname}${requestUrl.search}`, fragment);
       }
+    },
+
+    refusesUpgrade(request: Request): boolean {
+      return sandbox.serves(request, new URL(request.url));
     },
 
     async resolveUpgrade(request: Request): Promise<UpgradeTarget | null> {
