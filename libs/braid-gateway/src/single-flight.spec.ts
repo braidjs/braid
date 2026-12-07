@@ -139,6 +139,18 @@ describe('singleFlightKey', () => {
     expect(a).not.toBe(b);
   });
 
+  // A live channel belongs to the caller who opened it: sharing one hands one user another's events
+  // (an MCP session's notifications, sampling and elicitation requests among them).
+  it.each([
+    ['an event stream', { accept: 'text/event-stream' }],
+    ['an event stream among other types', { accept: 'application/json, text/event-stream' }],
+    ['an MCP session', { 'mcp-session-id': 'a' }],
+    ['an MCP request', { 'mcp-protocol-version': '2025-11-25' }],
+    ['a resumed stream', { 'last-event-id': '7' }],
+  ])('refuses %s', (_, headers) => {
+    expect(singleFlightKey(get({ headers }), 'https://f.test/panel')).toBeNull();
+  });
+
   it('refuses unsafe methods and range requests', () => {
     expect(singleFlightKey(new Request('https://f.test/panel', { method: 'POST' }), 'https://f.test/panel')).toBeNull();
     expect(singleFlightKey(get({ headers: { range: 'bytes=0-99' } }), 'https://f.test/panel')).toBeNull();
@@ -178,6 +190,29 @@ describe('gateway fragment coalescing', () => {
     // Every page must still contain the content — a collapsed fetch that loses a render is worse
     // than the duplicate fetches it saved.
     expect(bodies.every((body) => body.includes('3 unread'))).toBe(true);
+  });
+
+  // Found in security review (P3): a manifest without `streaming` coalesced two MCP sessions'
+  // standalone streams, and the second caller read the first session's events.
+  it("never shares one caller's event stream with another, streaming manifest or not", async () => {
+    const gate = deferred();
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(() => gate.promise);
+    const gateway = createGateway({ registry: [{ id: 'tools', endpoint: 'https://tools.test' }], coalesceFragmentFetches: true });
+
+    const open = (session: string) =>
+      gateway.handle(
+        new Request('https://shell.test/__braid/frag/tools/mcp', {
+          headers: { accept: 'text/event-stream', 'mcp-session-id': session, cookie: `shell=${session}` },
+        }),
+      );
+    const both = Promise.all([open('a'), open('b')]);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const sessions = fetchMock.mock.calls.map(([request]) => (request as Request).headers.get('mcp-session-id'));
+    gate.resolve(new Response('data: x\n\n', { headers: { 'content-type': 'text/event-stream' } }));
+    await both;
+    fetchMock.mockRestore();
+
+    expect(sessions).toEqual(['a', 'b']);
   });
 
   /**
