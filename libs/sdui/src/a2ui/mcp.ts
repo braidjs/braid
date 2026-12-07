@@ -103,6 +103,27 @@ export interface McpRendererCapabilities {
   readonly optedIn: boolean;
 }
 
+/** Where a request's renderer capabilities may come from besides its own `_meta`. */
+export interface McpRequestContext {
+  /** The session's `initialize` params, on a legacy stateful connection. */
+  readonly initialize?: unknown;
+  /**
+   * The request's reserved `io.modelcontextprotocol/*` keys, when a server SDK has moved them out
+   * of `params._meta` — the official SDK's `ctx.mcpReq.envelope`. Read as if still in `_meta`.
+   */
+  readonly envelope?: unknown;
+}
+
+/** `params` with the envelope's keys put back into its `_meta`. */
+function withEnvelope(params: unknown, envelope: unknown): unknown {
+  if (!isRecord(envelope)) return params;
+  const meta = at(params, '_meta');
+  return {
+    ...(isRecord(params) ? params : {}),
+    _meta: { ...(isRecord(meta) ? meta : {}), ...envelope },
+  };
+}
+
 /** The record at `path` under `value`, or undefined. */
 function at(value: unknown, ...path: string[]): unknown {
   let current = value;
@@ -124,14 +145,17 @@ const nonEmpty = (value: unknown): boolean =>
  * The renderer capabilities a `tools/call` (or any request) carries, in the extension's order: the
  * 2026-07-28 `_meta` client capabilities, then legacy per-call `_meta.a2ui`, then what the session's
  * `initialize` declared (its `extensions` entry, then legacy `a2ui`). The first non-empty one wins.
+ * A server whose SDK takes the reserved keys out of `_meta` passes them back as `envelope`.
  *
  * Feed `rendererCapabilities` to {@link resolveRendererCapabilities} to learn which manifest the
  * caller is.
  */
 export function mcpRendererCapabilities(
   params: unknown,
-  initializeParams?: unknown,
+  context: McpRequestContext = {},
 ): McpRendererCapabilities {
+  params = withEnvelope(params, context.envelope);
+  const initializeParams = context.initialize;
   const entries = [
     at(params, '_meta', CLIENT_CAPABILITIES, 'extensions', A2UI_MCP_EXTENSION),
     at(params, '_meta', 'a2ui'),
@@ -236,8 +260,8 @@ export interface ProjectA2uiToolResultOptions
   extends Omit<A2uiToolResultOptions, 'messages'> {
   /** The `tools/call` params, whose `_meta` says what the caller can draw. */
   readonly params: unknown;
-  /** The session's `initialize` params, on a legacy stateful connection. */
-  readonly initialize?: unknown;
+  /** The session's `initialize`, and the SDK's envelope: see {@link McpRequestContext}. */
+  readonly request?: McpRequestContext;
   /** The catalog the agent's messages are written against (the newest of everything). */
   readonly catalog: SduiCatalog;
   /** The manifests renderers may name, by their catalog ids. */
@@ -270,7 +294,7 @@ export function projectA2uiToolResult(
 ): ProjectedToolResult {
   const { rendererCapabilities } = mcpRendererCapabilities(
     options.params,
-    options.initialize,
+    options.request,
   );
   const textOnly = (
     resolution: ProjectedToolResult['resolution'],
@@ -468,6 +492,22 @@ export function a2uiToolCall(
   const body = (message as unknown as Record<string, Record<string, unknown>>)[
     kind
   ]!;
+  return {
+    name: A2UI_TOOL_NAMES[kind],
+    arguments: { ...body },
+    _meta: a2uiRequestMeta(options),
+  };
+}
+
+/**
+ * The `_meta` that declares an A2UI renderer on any request — a host's own `tools/call` of a
+ * domain tool included, so the server knows what it may answer with: the renderer's capabilities
+ * under both 2026-07-28 client capabilities and legacy `a2ui`, and the synchronized data model
+ * when there is one. Merge it into the request's `_meta`.
+ */
+export function a2uiRequestMeta(
+  options: A2uiToolCallOptions,
+): Readonly<Record<string, unknown>> {
   const rendererCapabilities = options.capabilities;
   const models = options.dataModels ?? {};
   const dataModel =
@@ -475,18 +515,14 @@ export function a2uiToolCall(
       ? { version: '1.0', surfaces: { ...models } }
       : undefined;
   return {
-    name: A2UI_TOOL_NAMES[kind],
-    arguments: { ...body },
-    _meta: {
-      [CLIENT_CAPABILITIES]: {
-        extensions: { [A2UI_MCP_EXTENSION]: { rendererCapabilities } },
-      },
-      a2ui: {
-        rendererCapabilities,
-        ...(dataModel ? { rendererDataModel: dataModel } : {}),
-      },
-      ...(dataModel ? { [A2UI_MCP_DATA_MODEL]: dataModel } : {}),
+    [CLIENT_CAPABILITIES]: {
+      extensions: { [A2UI_MCP_EXTENSION]: { rendererCapabilities } },
     },
+    a2ui: {
+      rendererCapabilities,
+      ...(dataModel ? { rendererDataModel: dataModel } : {}),
+    },
+    ...(dataModel ? { [A2UI_MCP_DATA_MODEL]: dataModel } : {}),
   };
 }
 
@@ -618,15 +654,20 @@ const REQUIRED: Record<RendererKind, readonly [string, 'string' | 'object'][]> =
  */
 export function a2uiMessageFromToolCall(
   params: unknown,
-  initializeParams?: unknown,
+  context: McpRequestContext = {},
 ): A2uiToolCallDecoding | null {
+  params = withEnvelope(params, context.envelope);
   const name = at(params, 'name');
   const kind = (Object.keys(A2UI_TOOL_NAMES) as RendererKind[]).find(
     (key) => A2UI_TOOL_NAMES[key] === name,
   );
   if (kind === undefined) return null;
-  const capabilities = mcpRendererCapabilities(params, initializeParams);
-  const modern = typeof at(params, '_meta', PROTOCOL_VERSION) === 'string';
+  const capabilities = mcpRendererCapabilities(params, {
+    initialize: context.initialize,
+  });
+  // 2026-07-28 and later carry their version in every request; a legacy one says nothing here
+  const version = at(params, '_meta', PROTOCOL_VERSION);
+  const modern = typeof version === 'string' && version >= '2026-07-28';
   if (!capabilities.optedIn)
     return {
       ok: false,

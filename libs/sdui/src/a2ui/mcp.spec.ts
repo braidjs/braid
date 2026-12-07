@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { parseCatalog } from '../lib/catalog.js';
 import { parseClientManifest } from '../lib/manifest.js';
-import { A2UI_BASIC_CATALOG_ID } from './basic.js';
+import { A2UI_BASIC_CATALOG_ID, a2uiBasicCatalog } from './basic.js';
 import {
   a2uiAuthoringId,
   a2uiCatalogId,
@@ -92,19 +92,23 @@ describe('renderer capabilities over MCP', () => {
         a2ui: { rendererCapabilities: d },
       },
     };
-    expect(mcpRendererCapabilities(params, init)).toEqual({
+    expect(mcpRendererCapabilities(params, { initialize: init })).toEqual({
       rendererCapabilities: a,
       optedIn: true,
     });
     expect(
-      mcpRendererCapabilities({ _meta: { a2ui: params._meta.a2ui } }, init)
-        .rendererCapabilities,
+      mcpRendererCapabilities(
+        { _meta: { a2ui: params._meta.a2ui } },
+        { initialize: init },
+      ).rendererCapabilities,
     ).toBe(b);
-    expect(mcpRendererCapabilities({}, init).rendererCapabilities).toBe(c);
+    expect(
+      mcpRendererCapabilities({}, { initialize: init }).rendererCapabilities,
+    ).toBe(c);
     expect(
       mcpRendererCapabilities(
         {},
-        { capabilities: { a2ui: init.capabilities.a2ui } },
+        { initialize: { capabilities: { a2ui: init.capabilities.a2ui } } },
       ).rendererCapabilities,
     ).toBe(d);
   });
@@ -271,6 +275,59 @@ describe('a tool result for the renderer that called', () => {
     expect(toAgent.map((m) => 'error' in m && m.error.code)).toContain(
       'INCOMPATIBLE',
     );
+  });
+});
+
+describe('functions the agent runs', () => {
+  const surfaceWith = (action: unknown) => [
+    {
+      version: '1.0',
+      createSurface: { surfaceId: 's', catalogId: A2UI_BASIC_CATALOG_ID },
+    },
+    {
+      version: '1.0',
+      updateComponents: {
+        surfaceId: 's',
+        components: [
+          { id: 'root', component: 'Button', child: 'l', action },
+          { id: 'l', component: 'Text', text: 'Go' },
+        ],
+      },
+    },
+  ];
+  const project = (action: unknown, agentFunctions?: string[]) => {
+    const { result } = projectA2uiToolResult({
+      params: modern(caps(A2UI_BASIC_CATALOG_ID)),
+      catalog: a2uiBasicCatalog,
+      manifests: [],
+      messages: surfaceWith(action),
+      text: 't',
+      ...(agentFunctions ? { projection: { agentFunctions } } : {}),
+    });
+    const messages = a2uiMessagesFromToolResult(result).messages;
+    const renderer = new A2uiSurfaces();
+    for (const message of messages) renderer.apply(message as never);
+    return renderer.get('s')!.components.get('root')!;
+  };
+  const quote = {
+    functionCall: { '@call': 'quoteSeat', args: { seat: '4A' } },
+  };
+
+  it('a gesture calling one is sent as written, not disabled as missing from the manifest', () => {
+    expect(project(quote)['@checks']).toBeDefined(); // disabled: the device has no quoteSeat
+    const root = project(quote, ['quoteSeat']);
+    expect(root['action']).toEqual(quote);
+    expect(root['@checks']).toBeUndefined();
+  });
+
+  it('what its arguments compute is still the renderer’s, and still checked', () => {
+    const nested = {
+      functionCall: {
+        '@call': 'quoteSeat',
+        args: { seat: { '@call': 'missingHere' } },
+      },
+    };
+    expect(project(nested, ['quoteSeat'])['@checks']).toBeDefined();
   });
 });
 
@@ -519,9 +576,48 @@ describe('the reserved tools', () => {
     expect(
       a2uiMessageFromToolCall(
         { name: 'a2ui_action', arguments: args },
-        { capabilities: { a2ui: { rendererCapabilities: capabilities } } },
+        {
+          initialize: {
+            capabilities: { a2ui: { rendererCapabilities: capabilities } },
+          },
+        },
       )?.ok,
     ).toBe(true);
+  });
+
+  it('reads the reserved keys from an SDK envelope as if they were still in _meta', () => {
+    // the official server SDK moves io.modelcontextprotocol/* out of params._meta
+    const args = (a2uiToolCall(messages[0]!, { capabilities }).arguments ??
+      {}) as object;
+    const stripped = { name: 'a2ui_action', arguments: args, _meta: {} };
+    expect(
+      a2uiMessageFromToolCall(stripped, {
+        envelope: {
+          'io.modelcontextprotocol/protocolVersion': '2026-07-28',
+          [CAPS]: {},
+        },
+      }),
+    ).toMatchObject({ ok: false, error: { code: -32021 } });
+    const envelope = {
+      'io.modelcontextprotocol/protocolVersion': '2026-07-28',
+      [CAPS]: {
+        extensions: {
+          [A2UI_MCP_EXTENSION]: { rendererCapabilities: capabilities },
+        },
+      },
+    };
+    expect(a2uiMessageFromToolCall(stripped, { envelope })).toMatchObject({
+      ok: true,
+    });
+    expect(
+      mcpRendererCapabilities({ _meta: {} }, { envelope }).rendererCapabilities,
+    ).toEqual(capabilities);
+    // a legacy request's version is not a 2026 one
+    expect(
+      a2uiMessageFromToolCall(stripped, {
+        envelope: { 'io.modelcontextprotocol/protocolVersion': '2025-11-25' },
+      }),
+    ).toMatchObject({ ok: false, error: { code: -32602 } });
   });
 
   it('refuses arguments missing a required field', () => {

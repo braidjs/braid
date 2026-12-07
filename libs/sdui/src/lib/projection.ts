@@ -174,6 +174,15 @@ export interface ProjectionOptions {
    * through ordinary projection, with no release and no app update.
    */
   readonly unsupported?: readonly string[];
+  /**
+   * Functions the agent runs itself, when a gesture calls them: an action whose prop is a call to
+   * one of these is not held to the manifest's functions, because the renderer hands that call to
+   * the agent (A2UI's `callAgentFunction`) rather than running it. What the call's arguments
+   * compute is still the renderer's, and still checked, as is every binding in a component.
+   *
+   * Only for renderers that delegate: one that does not fails the call when it is made.
+   */
+  readonly agentFunctions?: readonly string[];
 }
 
 /**
@@ -256,6 +265,22 @@ export function projectScreen(
     return null;
   };
 
+  /**
+   * An action's props, as far as the renderer evaluates them: a prop that calls an agent function
+   * is only its arguments.
+   */
+  const agentFunctions = new Set(options.agentFunctions ?? []);
+  const actionValues = (props: unknown): unknown[] => {
+    if (agentFunctions.size === 0 || !isRecord(props)) return [props];
+    return Object.values(props).map((value) =>
+      isRecord(value) &&
+      typeof value['@call'] === 'string' &&
+      agentFunctions.has(value['@call'])
+        ? value['args']
+        : value,
+    );
+  };
+
   const isRequired = (
     node: SduiNode,
     definition: ComponentDefinition | undefined = own(
@@ -331,7 +356,7 @@ export function projectScreen(
           return `this app version has no "${candidate.type}" action`;
         if (clientVersion > definition.contract.current)
           return `this app's "${candidate.type}" is v${clientVersion}, newer than the catalog's v${definition.contract.current}`;
-        const missing = unsupportedCall(candidate.props);
+        const missing = unsupportedCall(...actionValues(candidate.props));
         if (missing !== null)
           return `this app version has no "${missing}" function, which the "${candidate.type}" action calls`;
         const migrated = migrate(
