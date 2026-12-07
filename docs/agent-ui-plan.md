@@ -1,6 +1,6 @@
 # First-class A2UI and MCP Apps across core, gateway and sdui — plan
 
-Status: approved 2026-12-07 — P1–P2 in progress, P3–P5 to do · Speaks: [A2UI v1.0](https://a2ui.org/specification/v1.0-a2ui/),
+Status: approved 2026-12-07 — P1–P2 built (gateway `streaming` and `sandbox`; `@braidlabs/core/mcp-app`), P3–P5 to do · Speaks: [A2UI v1.0](https://a2ui.org/specification/v1.0-a2ui/),
 [MCP Apps 2026-01-26](https://github.com/modelcontextprotocol/ext-apps) (`io.modelcontextprotocol/ui`) · Builds on:
 the untrusted tier in `@braidlabs/core`, `@braidlabs/gateway`, `@braidlabs/sdui` (see `sdui-cms-plan.md`)
 
@@ -37,9 +37,9 @@ App), and **isolation by default** (a sandbox origin served by a stateless gatew
 
 - A manifest can declare `streaming: true`: `timeoutMs` then bounds the time to response headers, not
   the body, which flows until the endpoint ends it or the client goes away.
-- `sandboxOrigin`: the gateway serves the MCP Apps sandbox proxy at `/__braid/sandbox` on that origin
-  only; on any other it is a 404. No cookies, `frame-ancestors` limited to the host origins, nothing
-  stored.
+- `sandbox: { origin, hosts }`: the gateway serves the MCP Apps sandbox proxy at `/__braid/sandbox`
+  on that origin, and nothing else there; on any other origin the path is a 404. No cookies, a CSP of
+  `frame-ancestors` only (a `srcdoc` app inherits its parent's policy), nothing stored.
 
 ### P2 — The MCP App host in core (`@braidlabs/core/mcp-app`)
 
@@ -47,8 +47,8 @@ App), and **isolation by default** (a sandbox origin served by a stateless gatew
   untrusted tier's origin checks, hands the HTML over per the spec's proxy handshake, and hosts the view:
   `ui/initialize` with a minimal `hostContext` (theme, locale, time zone, container size), tool input
   and result, `size-changed` → frame height, `tools/call` and `resources/read` to a host handler with an
-  allowlist and `visibility` enforced, `ui/open-link` (http/https only) and `ui/message` as cancelable
-  events, `ui/resource-teardown` with a bounded wait on removal.
+  allowlist and `visibility` enforced, `ui/open-link` (http/https only) and `ui/message` to host
+  handlers, `ui/resource-teardown` with a bounded wait on `close()` (a removed frame is already gone).
 - The proxy page ships as an asset of the subpath, so a host without the gateway serves it from any
   static origin. The inner frame is opaque (`allow-scripts` only) by default; the CSP it runs under is
   built from `_meta.ui.csp`.
