@@ -45,8 +45,8 @@ describe('<mcp-app>', () => {
     const disconnect = vi.fn();
     // jsdom has no ResizeObserver; the element's use of it is what is under test
     class FakeResizeObserver {
-      observe(): void {}
-      unobserve(): void {}
+      observe = vi.fn();
+      unobserve = vi.fn();
       disconnect = disconnect;
     }
 
