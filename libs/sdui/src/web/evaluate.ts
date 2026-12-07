@@ -175,7 +175,8 @@ export interface EvaluatorOptions {
   /**
    * A function this renderer does not have, called by a user gesture: handed to the agent
    * (`callAgentFunction`) instead of failing. Its arguments are evaluated; the call's value is
-   * `null`, since the answer comes later. A binding to a function the renderer lacks still fails.
+   * `null`, since the answer comes later. Only the gesture's own call: a missing function in its
+   * arguments, or in any binding, still fails.
    */
   readonly remote?: (
     name: string,
@@ -761,7 +762,9 @@ export function createEvaluator(options: EvaluatorOptions): Evaluator {
             ? options.functions[name]
             : undefined;
         if (!host) {
-          if (activated && options.remote) {
+          // Only the gesture's own call: one nested in its arguments is a value the renderer must
+          // compute now, and handing each to the agent would let one click send many requests.
+          if (activated && depth === 0 && options.remote) {
             // a plain object, so a key named "__proto__" stays a key
             options.remote(name, Object.fromEntries(Object.entries(args)));
             return null;

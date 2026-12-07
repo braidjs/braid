@@ -382,12 +382,79 @@ describe('callAgentFunction', () => {
     });
   });
 
-  it('without MCP it is a message like any other; past the pending limit a gesture is refused', async () => {
+  it('an agent error in the agentFunctionResponse settles the call: nothing follows', async () => {
+    const { element, calls } = await ready((message) =>
+      'callAgentFunction' in message
+        ? a2uiToolResult({
+            text: 'no quote',
+            messages: [
+              {
+                version: '1.0',
+                agentFunctionResponse: {
+                  functionCallId: message.callAgentFunction.functionCallId,
+                  error: { code: 'EXECUTION_ERROR', message: 'sold out' },
+                },
+              },
+            ],
+          })
+        : a2uiToolResult({ text: 'ok' }),
+    );
+    click(element);
+    await flush(element);
+    await flush(element);
+    expect(calls.map((call) => call.name)).toEqual(['a2ui_call_function']);
+  });
+
+  it('a surface deleted before its call is answered leaves nothing waiting', async () => {
+    const { element, calls } = await ready((message) =>
+      'callAgentFunction' in message
+        ? a2uiToolResult({
+            text: 'gone',
+            messages: [{ version: '1.0', deleteSurface: { surfaceId: 'trip' } }],
+          })
+        : a2uiToolResult({ text: 'ok' }),
+    );
+    click(element);
+    await flush(element);
+    await flush(element);
+    // not "answered without an agentFunctionResponse": the call went with its surface
+    expect(calls.map((call) => call.name)).toEqual(['a2ui_call_function']);
+  });
+
+  it('only the gesture’s own call goes to the agent: a missing function in its arguments fails here', async () => {
+    const { element, calls, messages } = mount();
+    await element.pushToolResult(
+      a2uiToolResult({
+        text: 't',
+        messages: surface(
+          bookButton({
+            functionCall: {
+              '@call': 'quote',
+              args: { seat: { '@call': 'pickSeat', args: {} } },
+            },
+          }),
+        ),
+      }),
+    );
+    await flush(element);
+    click(element);
+    await flush(element);
+    const asked = messages
+      .filter((m) => 'callAgentFunction' in m)
+      .map((m) => (m as { callAgentFunction: { callFunction: { '@call': string } } }).callAgentFunction.callFunction['@call']);
+    expect(asked).not.toContain('pickSeat');
+    expect(calls.map((call) => call.name)).toContain('a2ui_error');
+    expect(
+      messages.find((m) => 'error' in m) as { error: { message: string } },
+    ).toMatchObject({ error: { message: expect.stringMatching(/pickSeat/) } });
+  });
+
+  it('a call a listener cancels is the listener’s: past a burst, gestures are refused for a while', async () => {
     const element = document.createElement(
       'a2ui-surface',
     ) as A2uiSurfaceElement;
     const sent: A2uiRendererMessage[] = [];
-    // a host that handles the calls itself, and never answers them
+    // a host that handles the calls itself
     element.addEventListener('a2ui:message', (event) => {
       sent.push((event as CustomEvent).detail);
       event.preventDefault();
@@ -397,16 +464,182 @@ describe('callAgentFunction', () => {
       surface(bookButton(quote), { dataModel: { status: 'Open', seat: '4A' } }),
     );
     await flush(element);
-    for (let i = 0; i <= AGENT_CALL_LIMITS.pending; i++) click(element);
+    for (let i = 0; i <= AGENT_CALL_LIMITS.burst; i++) click(element);
     await flush(element);
-    expect(sent.filter((m) => 'callAgentFunction' in m)).toHaveLength(
-      AGENT_CALL_LIMITS.pending,
-    );
+    const asked = sent.filter((m) => 'callAgentFunction' in m);
+    expect(asked).toHaveLength(AGENT_CALL_LIMITS.burst);
     expect(sent.at(-1)).toMatchObject({
       error: {
         code: 'EXPRESSION_ERROR',
-        message: expect.stringMatching(/waiting on the agent/),
+        message: expect.stringMatching(/more often than/),
       },
     });
+    // its answer, pushed by the host, settles nothing and breaks nothing
+    const first = asked[0] as { callAgentFunction: { functionCallId: string } };
+    element.push([
+      {
+        version: '1.0',
+        agentFunctionResponse: {
+          functionCallId: first.callAgentFunction.functionCallId,
+          value: 99,
+        },
+      },
+    ]);
+    await flush(element);
+    expect(sent.filter((m) => 'error' in m)).toHaveLength(1);
+  });
+
+  it('with nothing to send it to, a gesture’s call is reported where a listener can hear it', async () => {
+    const element = document.createElement(
+      'a2ui-surface',
+    ) as A2uiSurfaceElement;
+    const heard: A2uiRendererMessage[] = [];
+    element.addEventListener('a2ui:message', (event) =>
+      heard.push((event as CustomEvent).detail),
+    );
+    document.body.append(element);
+    element.push(
+      surface(bookButton(quote), { dataModel: { status: 'Open', seat: '4A' } }),
+    );
+    await flush(element);
+    click(element);
+    await flush(element);
+    expect(heard.map((m) => Object.keys(m).find((k) => k !== 'version'))).toEqual([
+      'callAgentFunction',
+      'error',
+    ]);
+    expect(heard[1]).toMatchObject({
+      error: {
+        code: 'EXPRESSION_ERROR',
+        surfaceId: 'trip',
+        message: expect.stringMatching(/no agent to ask/),
+      },
+    });
+  });
+});
+
+describe('callAgentFunction over action-url', () => {
+  it('a POST answered without the response is still waiting: the answer may come on the stream', async () => {
+    const posts: unknown[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: string, init: RequestInit) => {
+        posts.push(JSON.parse(String(init.body)));
+        return new Response('', { status: 200 });
+      }),
+    );
+    const element = document.createElement(
+      'a2ui-surface',
+    ) as A2uiSurfaceElement;
+    element.setAttribute('action-url', 'https://agent.example/actions');
+    document.body.append(element);
+    element.push(
+      surface(
+        bookButton({
+          functionCall: { '@call': 'quote', args: { seat: { '@path': '/seat' } } },
+        }),
+        { dataModel: { status: 'Open', seat: '4A' } },
+      ),
+    );
+    await flush(element);
+    click(element);
+    await flush(element);
+    await flush(element);
+    expect(posts.map((post) => Object.keys((post as { message: object }).message))).toEqual([
+      ['version', 'callAgentFunction'],
+    ]);
+  });
+});
+
+describe('what goes back to the server', () => {
+  it('what an a2ui_error call’s answer draws wrong is not reported, until something else changes it', async () => {
+    const { element, calls } = mount((message) =>
+      'error' in message
+        ? a2uiToolResult({
+            text: 'here is a surface',
+            messages: surface([
+              { id: 'root', component: 'Text', text: { '@call': 'nope' } },
+            ]),
+          })
+        : a2uiToolResult({ text: 'ok' }),
+    );
+    element.push([
+      {
+        version: '1.0',
+        updateComponents: { surfaceId: 'nowhere', components: [] },
+      },
+    ]);
+    await flush(element);
+    await flush(element);
+    expect(calls.map((call) => call.name)).toEqual(['a2ui_error']);
+    // the agent's own next change to that surface is the agent's again: its problems are told
+    await element.pushToolResult(
+      a2uiToolResult({
+        text: 't',
+        messages: [
+          {
+            version: '1.0',
+            updateComponents: {
+              surfaceId: 'trip',
+              components: [
+                { id: 'root', component: 'Text', text: { '@call': 'stillNope' } },
+              ],
+            },
+          },
+        ],
+      }),
+    );
+    await flush(element);
+    expect(calls.map((call) => call.name)).toEqual(['a2ui_error', 'a2ui_error']);
+  });
+
+  it('only surfaces a tool result created send their data models, as copies of one revision', async () => {
+    const { element, calls } = mount();
+    // the host's own surface, pushed: not the server's to see
+    element.push([
+      {
+        version: '1.0',
+        createSurface: {
+          surfaceId: 'host',
+          catalogId: A2UI_BASIC_CATALOG_ID,
+          sendDataModel: true,
+          dataModel: { mine: 1 },
+        },
+      },
+    ]);
+    await element.pushToolResult(
+      a2uiToolResult({
+        text: 't',
+        messages: surface(bookButton({ event: { name: 'book', context: {} } }), {
+          sendDataModel: true,
+          dataModel: { status: 'Open' },
+        }),
+      }),
+    );
+    await flush(element);
+    const meta = element.requestMeta();
+    expect(meta[A2UI_MCP_DATA_MODEL]).toEqual({
+      version: '1.0',
+      surfaces: { trip: { status: 'Open' } },
+    });
+    expect(meta['a2ui']).toMatchObject({ rendererCapabilities: element.capabilities });
+    click(element);
+    await flush(element);
+    const sent = calls[0]!._meta?.[A2UI_MCP_DATA_MODEL] as {
+      surfaces: Record<string, { status: string }>;
+    };
+    expect(Object.keys(sent.surfaces)).toEqual(['trip']);
+    // a copy: a later change is not written into what was sent
+    element.push([
+      {
+        version: '1.0',
+        updateDataModel: { surfaceId: 'trip', path: '/status', value: 'Changed' },
+      },
+    ]);
+    await flush(element);
+    expect(sent.surfaces['trip']!.status).toBe('Open');
+    expect(
+      (element.requestMeta()[A2UI_MCP_DATA_MODEL] as typeof sent).surfaces['trip']!.status,
+    ).toBe('Changed');
   });
 });
