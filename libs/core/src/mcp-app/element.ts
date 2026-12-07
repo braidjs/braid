@@ -13,6 +13,8 @@ export interface McpAppResource {
   meta?: { csp?: McpAppResourceCsp; permissions?: McpAppResourcePermissions; [key: string]: unknown };
 }
 
+const isObject = (value: unknown): value is object => value !== null && typeof value === 'object' && !Array.isArray(value);
+
 const STYLES = ':host{display:block;position:relative;overflow:hidden}';
 const DEFAULT_MAX_HEIGHT = 10_000;
 const DEFAULT_TEARDOWN_MS = 500;
@@ -211,7 +213,8 @@ export class McpAppElement extends HTMLElement {
       containerDimensions: this.#dimensions(),
       displayMode: 'inline',
       availableDisplayModes: ['inline'],
-      ...(this.tool ? { toolInfo: { tool: this.tool } } : {}),
+      // only a tool as a server lists one: views validate it, and a malformed one fails their initialize
+      ...(this.tool && typeof this.tool.name === 'string' && isObject(this.tool['inputSchema']) ? { toolInfo: { tool: this.tool } } : {}),
     };
   }
 }
