@@ -186,6 +186,9 @@
     },
     "@nestjs/platform-ws": {
       "ws": "$ws"
+    },
+    "sockjs": {
+      "websocket-driver": "0.8.3"
     }
   }
 }
