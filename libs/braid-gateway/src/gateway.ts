@@ -1285,8 +1285,11 @@ export function createGateway(options: GatewayOptions): BraidGateway {
       fragmentRequest.headers.delete('if-modified-since');
     }
 
-    // per-fragment timeout budget from the manifest
-    const timeoutSignal = AbortSignal.timeout(fragment.timeoutMs);
+    // per-fragment timeout budget from the manifest: the whole response, or for a streaming
+    // namespace route the time to its headers (see `FragmentManifest.streaming`)
+    const streaming = passthrough && fragment.streaming === true;
+    const budget = streaming ? headersBudget(fragment.timeoutMs, request.signal) : null;
+    const timeoutSignal = budget ? budget.signal : AbortSignal.timeout(fragment.timeoutMs);
 
     // A tracing hook opens its span here and propagates it: after every other header, so its trace
     // context is the one the endpoint sees, whatever the caller sent.
@@ -1322,8 +1325,9 @@ export function createGateway(options: GatewayOptions): BraidGateway {
       // Coalesced only when the manifest declares no access rules. A gated fragment's response
       // depends on an authorization decision this layer has already made per-request, and sharing
       // one across two callers would share that decision with it.
+      // Never a stream: one caller going away would end it for every caller sharing it.
       const requestKey =
-        singleFlight && fragment.coalesce !== false && !hasAccessRules(fragment) && fragment.redirect !== 'navigate'
+        singleFlight && !streaming && fragment.coalesce !== false && !hasAccessRules(fragment) && fragment.redirect !== 'navigate'
           ? singleFlightKey(fragmentRequest, fragmentRequestUrl.href, extraHeaderNames)
           : null;
       // keyed by fragment too: two fragments' fetcher-function endpoints are asked for the same URL
@@ -1335,6 +1339,8 @@ export function createGateway(options: GatewayOptions): BraidGateway {
         return runFetch(fetchTelemetry, () => fragmentFetch(fragmentRequest, { redirect: 'manual', signal: timeoutSignal }));
       };
       const sentResponse = key ? await singleFlight!.run(key, send) : await send();
+      // headers are in: from here a streaming body runs until it ends or the client goes away
+      budget?.settle();
       // a function endpoint hands over its own bytes; only the platform fetch decodes them
       const response = forwardable(sentResponse, fragmentFetch === globalThis.fetch, codingsPinned);
 
@@ -1358,21 +1364,25 @@ export function createGateway(options: GatewayOptions): BraidGateway {
       });
       return { ok: true, response, fragmentRequestUrl, strippedUrl };
     } catch (error) {
-      breaker?.failed(fragment.id);
+      budget?.settle();
+      // the budget's own record: a streaming request's signal also ends when the client leaves
+      const timedOut = budget ? budget.timedOut : timeoutSignal.aborted;
+      // a caller who hung up says nothing about the endpoint
+      if (!budget?.callerLeft) breaker?.failed(fragment.id);
       emitFetch(
         fetchTelemetry,
         {
           kind: 'fragment-fetch',
           fragmentId: fragment.id,
           phase,
-          outcome: timeoutSignal.aborted ? 'timeout' : 'error',
+          outcome: timedOut ? 'timeout' : 'error',
           ...coalesced(),
           durationMs: performance.now() - startedAt,
           at: Date.now(),
         },
         error,
       );
-      return { ok: false, error, timedOut: timeoutSignal.aborted };
+      return { ok: false, error, timedOut };
     }
   }
 
@@ -2101,6 +2111,41 @@ const HOP_BY_HOP_HEADERS = ['connection', 'keep-alive', 'proxy-connection', 'tra
  * Where the codings could not be pinned (`codingsPinned` false: a browser, which forbids setting
  * `accept-encoding`), the browser asked for them and decodes all it asked for, so none is refused.
  */
+/**
+ * The abort signal of a streaming namespace fetch: it fires when the endpoint has not sent its
+ * headers within `timeoutMs`, or when the caller goes away — before the headers or after, since a
+ * stream nobody reads would otherwise run as long as the endpoint keeps writing.
+ */
+function headersBudget(timeoutMs: number, callerSignal: AbortSignal | undefined) {
+  const controller = new AbortController();
+  let timedOut = false;
+  let callerLeft = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort(new DOMException(`no response headers within ${timeoutMs}ms`, 'TimeoutError'));
+  }, timeoutMs);
+  const onCallerAbort = () => {
+    callerLeft = true;
+    clearTimeout(timer);
+    controller.abort(callerSignal?.reason);
+  };
+  if (callerSignal?.aborted) onCallerAbort();
+  else callerSignal?.addEventListener('abort', onCallerAbort, { once: true });
+  return {
+    signal: controller.signal,
+    get timedOut() {
+      return timedOut;
+    },
+    get callerLeft() {
+      return callerLeft;
+    },
+    /** Headers are in, or the fetch failed: the time limit no longer applies. */
+    settle() {
+      clearTimeout(timer);
+    },
+  };
+}
+
 function forwardable(response: Response, decodedByFetch: boolean, codingsPinned = true): Response {
   const encoding = response.headers.get('content-encoding');
   const connection = response.headers.get('connection');
