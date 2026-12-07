@@ -17,10 +17,26 @@ import { layoutCost } from '../libs/sdui/src/web/layout.js';
  * freeze or crash the renderer, at the scale that did it, drawn by `<a2ui-surface>` in the
  * Concierge example. Each message is within A2UI_LIMITS — the parser accepts it — so what stands
  * between it and the page is the renderer's budgets. The page must stay responsive (no main-thread
- * gap over BLOCK_MS), not crash, and tell the agent only a bounded number of times.
+ * gap over `blockBudget`: BLOCK_MS, on the runner's scale), not crash, and tell the agent only a
+ * bounded number of times.
  */
 
+/** The longest the page may freeze, on a machine as fast as the one the renderer's budgets were measured on. */
 const BLOCK_MS = 300;
+/**
+ * How long that machine (an Apple M4 laptop) takes to draw {@link drawReference}: the median of 5, 175–180 ms.
+ *
+ * A shared CI runner draws the same elements several times slower: the worst gaps measured here
+ * for the same commit went from under 150 ms locally to 340–440 ms on a GitHub runner, which failed
+ * correct code. So BLOCK_MS is scaled by how much slower this browser draws the
+ * reference page, measured in a page of its own before any test — with no renderer in it, so a
+ * renderer that does more cannot buy itself a larger budget. A faster machine is held to BLOCK_MS.
+ */
+const REFERENCE_MS = 180;
+/** A runner slower than this many times the reference machine is too slow to judge: the file fails rather than allow freezes this long. */
+const MAX_SCALE = 4;
+/** BLOCK_MS on this runner's scale: what each case's longest gap is held to. Set before the first test. */
+let blockBudget = BLOCK_MS;
 /** The most values one message may carry, less room for the rest of it: each case is as large as a message may be. */
 const V = A2UI_LIMITS.values - 1_000;
 /** Errors an element may POST however much is wrong: its burst, and what refills during a test. */
@@ -45,12 +61,81 @@ beforeAll(async () => {
     document.querySelector('#assistant')!.getAttribute('catalog-ids'),
   ))!;
   await context.close();
+  blockBudget = await calibrate();
 }, 180_000);
 afterAll(async () => {
   await browser?.close();
   await server?.close();
   if (dir) await rm(dir, { recursive: true, force: true });
 });
+
+/**
+ * The longest main-thread gap, in a blank page, of drawing at once what the renderer's budgets let one
+ * draw hold of its three costliest kinds of element: a Row of 98 texts of short words, 500 date-time
+ * inputs and 100 video players. Measured by the same heartbeat as the cases, so it counts what they
+ * count: script, style, layout and paint.
+ */
+async function drawReference(): Promise<number> {
+  const context = await browser.newContext();
+  try {
+    const page = await context.newPage();
+    await page.setContent('<!DOCTYPE html><html><body></body></html>');
+    return await page.evaluate(async () => {
+      const beat = { last: performance.now(), max: 0 };
+      setInterval(() => {
+        const now = performance.now();
+        beat.max = Math.max(beat.max, now - beat.last);
+        beat.last = now;
+      }, 5);
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      beat.max = 0;
+      setTimeout(() => {
+        const root = document.createElement('div');
+        const row = document.createElement('div');
+        row.style.display = 'flex';
+        for (let i = 0; i < 98; i++) {
+          const text = document.createElement('span');
+          text.textContent = 'a '.repeat(1_250);
+          row.append(text);
+        }
+        root.append(row);
+        for (let i = 0; i < 500; i++) {
+          const input = document.createElement('input');
+          input.type = 'datetime-local';
+          input.value = '2026-01-01T10:00';
+          root.append(input);
+        }
+        for (let i = 0; i < 100; i++) {
+          const video = document.createElement('video');
+          video.controls = true;
+          video.preload = 'metadata';
+          root.append(video);
+        }
+        document.body.append(root);
+      }, 0);
+      await new Promise((resolve) => setTimeout(resolve, 800));
+      return Math.max(beat.max, performance.now() - beat.last);
+    });
+  } finally {
+    await context.close();
+  }
+}
+
+/** BLOCK_MS scaled by how much slower than the reference machine this one draws the reference page. */
+async function calibrate(): Promise<number> {
+  await drawReference(); // warm
+  const runs: number[] = [];
+  for (let i = 0; i < 5; i++) runs.push(await drawReference());
+  const reference = runs.sort((a, b) => a - b)[2]!;
+  const scale = Math.max(1, reference / REFERENCE_MS);
+  console.info(
+    `reference page drawn in ${runs.map(Math.round).join(', ')} ms: ${scale.toFixed(2)}x the reference machine, ` +
+      `so a gap may be ${Math.round(BLOCK_MS * scale)} ms`,
+  );
+  if (scale > MAX_SCALE)
+    throw new Error(`this machine draws the reference page ${scale.toFixed(1)}x slower than the reference machine: too slow to judge freezes on`);
+  return BLOCK_MS * scale;
+}
 
 /** A heartbeat every 5 ms: the longest gap between beats is the longest the page was frozen. */
 const INIT = `
@@ -201,7 +286,7 @@ async function stream(
 function responsive(outcome: Outcome, maxPosts = MAX_POSTS): void {
   expect(outcome.crashed).toBe(false);
   expect(outcome.errors).toEqual([]);
-  expect(outcome.blockMs).toBeLessThan(BLOCK_MS);
+  expect(outcome.blockMs).toBeLessThan(blockBudget);
   expect(outcome.posts).toBeLessThanOrEqual(maxPosts);
 }
 
@@ -960,7 +1045,7 @@ describe('a hostile stream within A2UI_LIMITS leaves the page responsive', () =>
         const block = await outcome.page.evaluate(
           () => (window as unknown as { __hb: { max: number } }).__hb.max,
         );
-        expect(block).toBeLessThan(BLOCK_MS);
+        expect(block).toBeLessThan(blockBudget);
       }
       expect(await input.inputValue()).toBe('abcdef');
     } finally {
@@ -1044,7 +1129,7 @@ describe('a host pushing a lot at once leaves the page responsive', () => {
         return Math.max(w.__hb.max, performance.now() - w.__hb.last);
       });
       expect(outcome.errors).toEqual([]);
-      expect(block).toBeLessThan(BLOCK_MS);
+      expect(block).toBeLessThan(blockBudget);
     } finally {
       await outcome.close();
     }
@@ -1093,7 +1178,7 @@ describe('a host pushing a lot at once leaves the page responsive', () => {
         return Math.max(w.__hb.max, performance.now() - w.__hb.last);
       });
       expect(outcome.errors).toEqual([]);
-      expect(block).toBeLessThan(BLOCK_MS);
+      expect(block).toBeLessThan(blockBudget);
     } finally {
       await outcome.close();
     }
@@ -1212,7 +1297,7 @@ describe('a click sends a bounded message', () => {
         const block = await outcome.page.evaluate(
           () => (window as unknown as { __hb: { max: number } }).__hb.max,
         );
-        expect(block).toBeLessThan(BLOCK_MS);
+        expect(block).toBeLessThan(blockBudget);
       }
       expect(largest).toBeLessThan(13_000_000);
     } finally {
@@ -1383,7 +1468,7 @@ describe('a stream cannot make a page hold more than the limits', () => {
         const w = window as unknown as { __hb: { max: number; last: number } };
         return Math.max(w.__hb.max, performance.now() - w.__hb.last);
       });
-      expect(blockMs).toBeLessThan(BLOCK_MS);
+      expect(blockMs).toBeLessThan(blockBudget);
       expect(sent).toBeLessThan(COUNT); // hung up on, not read to the end
     } finally {
       await outcome.close();
