@@ -226,6 +226,52 @@ ends it or the browser goes away; when it does, the gateway aborts its fetch to 
 than reading a stream nobody will receive. Such responses are never shared between callers. Pierced
 documents are unaffected and always bounded.
 
+## MCP servers
+
+An MCP server is a fragment endpoint like any other. Register it with `streaming: true`, and the
+browser's official MCP client (`@modelcontextprotocol/client`) talks to it through the fragment
+namespace:
+
+```ts
+// registry
+{ id: 'tools', endpoint: 'https://tools.internal', streaming: true, timeoutMs: 5000 }
+
+// browser: the server's own /mcp, reached through the gateway
+const transport = new StreamableHTTPClientTransport(new URL('/__braid/frag/tools/mcp', location.href));
+await new Client({ name: 'agent', version: '1.0.0' }).connect(transport);
+```
+
+Both eras of Streamable HTTP pass through unchanged:
+
+- **2025-11-25:** the `Mcp-Session-Id` the server issues, the standalone GET stream, DELETE, `Last-Event-ID`.
+- **2026-07-28:** stateless POSTs with `Mcp-Method`, `Mcp-Name` and `MCP-Protocol-Version`.
+
+The gateway reads no MCP and stores nothing. A session id is opaque to it. A server's 4xx answers reach
+the client as sent, which is what the client's era negotiation reads.
+
+- **`timeoutMs` is the time to the response's headers.** A server answering over SSE sends them at
+  once. One answering a call with plain JSON sends them only with the result, so a call slower than
+  `timeoutMs` gets a 504. The SDK's `createMcpHandler` answers in JSON by default (`responseMode:
+  'auto'`) whenever a call sends no notification. Behind a gateway, either set `responseMode: 'sse'`
+  or set `timeoutMs` above your longest tool call.
+- **Credentials.** The browser's cookies and its `Authorization` header are for the shell's origin,
+  and they are removed on the way to the server like any fragment's. Give the server the user's
+  identity with `additionalHeaders`, ideally a function that mints a short-lived token for that server's
+  audience on each request. `forwardCredentials` would also forward the shell's session cookie,
+  so prefer the minted token. A session id is a capability, so the server should check that each
+  request's identity is the one that opened the session.
+- **Access rules** apply to every MCP request, streams and DELETE included. A caller `access.fetch`
+  excludes gets a 403, or a 404 when `access.list` hides the server from them too. Either way, nothing
+  reaches the server.
+- **Origin.** The browser's request carries the shell's `Origin`, which the gateway passes on in
+  production. In development it presents the endpoint's own origin instead. A server validating it,
+  as the spec requires, must allow the shell's origin. `x-forwarded-host`
+  names the shell.
+- **Not here yet:**
+  - An OAuth flow run by the browser against the MCP server through the gateway.
+  - An idle timeout or a concurrency cap on streams.
+  - Tool `visibility`, which the gateway cannot enforce because it cannot tell a view's call from the model's. `<mcp-app>` enforces it in the host.
+
 ## A sandbox origin for MCP Apps (opt-in)
 
 An MCP App view (`@braidlabs/core/mcp-app`) runs inside a sandbox proxy on an origin other than the
