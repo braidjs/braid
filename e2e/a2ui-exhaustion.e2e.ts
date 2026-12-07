@@ -199,6 +199,7 @@ async function stream(
 }
 
 function responsive(outcome: Outcome, maxPosts = MAX_POSTS): void {
+  console.info(`PROBE block ${outcome.blockMs} ${expect.getState().currentTestName}`);
   expect(outcome.crashed).toBe(false);
   expect(outcome.errors).toEqual([]);
   expect(outcome.blockMs).toBeLessThan(BLOCK_MS);
