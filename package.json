@@ -163,7 +163,7 @@
     "reflect-metadata": "^0.2.0",
     "rxjs": "~7.8.0",
     "uuid": "^14.0.3",
-    "ws": "^8.21.3"
+    "ws": "^8.23.0"
   },
   "nx": {
     "includedScripts": []
@@ -183,6 +183,9 @@
     },
     "@nestjs/platform-express": {
       "multer": "2.5.0"
+    },
+    "@nestjs/platform-ws": {
+      "ws": "$ws"
     }
   }
 }
