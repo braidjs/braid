@@ -18,10 +18,27 @@ declare global {
 }
 
 const raw: Window['probe']['raw'] = [];
+/**
+ * A test can hold the answer to `ui/initialize` back from the SDK (`window.holdInitializeResult`, in
+ * ms, set by a script ahead of this one), which holds back the SDK's `initialized` with it: anything
+ * the host sends in that gap arrives before the view said it was ready, and shows up here first.
+ */
+const hold = (window as { holdInitializeResult?: number }).holdInitializeResult;
+let held = false;
 // Everything that reaches the view, in order, before the SDK sees it.
 window.addEventListener('message', (event) => {
+  if (!event.isTrusted) {
+    raw.push({ method: '(initialize result handed to the SDK)', hasResult: false });
+    return;
+  }
   const data = event.data as { method?: string; id?: unknown; result?: unknown };
-  raw.push({ method: data?.method, id: data?.id, hasResult: data !== null && typeof data === 'object' && 'result' in data });
+  const hasResult = data !== null && typeof data === 'object' && 'result' in data;
+  raw.push({ method: data?.method, id: data?.id, hasResult });
+  if (hold && hasResult && !held) {
+    held = true;
+    event.stopImmediatePropagation();
+    setTimeout(() => window.dispatchEvent(new MessageEvent('message', { data: event.data, origin: event.origin, source: event.source })), hold);
+  }
 });
 
 const app = new App({ name: 'braid-probe', version: '1.0.0' }, {}, { autoResize: false });

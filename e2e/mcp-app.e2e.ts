@@ -70,6 +70,7 @@ const HOST_PAGE = `<!doctype html><html><head><meta charset="utf-8"><title>host<
     window.el = el;
     return el;
   };
+  window.config = config;
   window.hostReady = true;
 </script></body></html>`;
 
@@ -109,7 +110,10 @@ beforeAll(async () => {
     const channel = new MessageChannel();
     channel.port1.onmessage = (event) => window.answers.push(event.data);
     // posted by this page, which is the proxy's parent — but a sibling frame is what the test drives
-    window.rogueConnect = (from) => from.postMessage({ braid: 'braid:connect', v: 1 }, '*', [channel.port2]);
+    window.rogueConnect = (from) => {
+      from.postMessage({ braid: 'braid:connect', v: 1 }, '*', [channel.port2]);
+      return channel.port1;
+    };
     window.proxyLoaded = true;
   });
 </script></body>`);
@@ -205,6 +209,34 @@ describe('<mcp-app> with the official MCP Apps SDK', () => {
     expect(raw[0]).toMatchObject({ hasResult: true });
     expect(raw.findIndex((message) => message.method === 'ui/notifications/tool-input')).toBeGreaterThan(0);
     expect(raw.filter((message) => message.method?.startsWith('ui/notifications/sandbox-'))).toEqual([]);
+    await page.close();
+  });
+
+  it('sends nothing to a view that has not said it is initialized, however long it takes', async () => {
+    const page = await hostPage();
+    // the view's SDK gets the answer to its ui/initialize 300 ms late, so its initialized is that late too
+    await page.evaluate(() => {
+      const { config, mount } = window as unknown as { config: { html: string; allowedApi: string }; mount(o: unknown): void };
+      mount({
+        resource: {
+          uri: 'ui://probe/view',
+          html: '<script>window.holdInitializeResult = 300</script>' + config.html,
+          meta: { csp: { connectDomains: [config.allowedApi] } },
+        },
+      });
+    });
+    const view = await viewFrame(page);
+    await view.waitForFunction(() => (window as unknown as Probe).probe.log.length >= 2);
+
+    const order = (await view.evaluate(() => (window as unknown as Probe).probe.raw)).map((message) =>
+      message.hasResult ? '(initialize result)' : message.method,
+    );
+    const handed = order.indexOf('(initialize result handed to the SDK)');
+    expect(order[0]).toBe('(initialize result)');
+    expect(handed).toBeGreaterThan(0);
+    // the host had input and result from the start; both waited for the view's initialized
+    expect(order.indexOf('ui/notifications/tool-input')).toBeGreaterThan(handed);
+    expect(order.indexOf('ui/notifications/tool-result')).toBeGreaterThan(order.indexOf('ui/notifications/tool-input'));
     await page.close();
   });
 
@@ -363,6 +395,35 @@ describe('<mcp-app> with the official MCP Apps SDK', () => {
     expect(await page.evaluate(() => (window as unknown as { answers: unknown[] }).answers)).toEqual([
       { jsonrpc: '2.0', method: 'ui/notifications/sandbox-proxy-ready', params: {} },
     ]);
+    await page.close();
+  });
+
+  it('mounts the first resource it is given, and no other', async () => {
+    const page = await browser.newPage();
+    await page.goto(`${hostOrigin}/rogue`);
+    await page.waitForFunction(() => (window as unknown as { proxyLoaded?: boolean }).proxyLoaded === true);
+    // this page is the proxy's parent, so it holds the port: it sends two resources down it
+    await page.evaluate(() => {
+      const w = window as unknown as { rogueConnect(target: Window): MessagePort; answers: unknown[] };
+      const port = w.rogueConnect((document.getElementById('proxy') as HTMLIFrameElement).contentWindow!);
+      const app = (name: string) =>
+        `<script>parent.postMessage({ jsonrpc: '2.0', method: ${JSON.stringify(name)} }, '*')</script>`;
+      for (const name of ['first', 'second']) {
+        port.postMessage({
+          jsonrpc: '2.0',
+          method: 'ui/notifications/sandbox-resource-ready',
+          params: { html: app(name), policy: "default-src 'none'; script-src 'unsafe-inline'", allow: '' },
+        });
+      }
+    });
+    await page.waitForFunction(() => (window as unknown as { answers: unknown[] }).answers.length >= 2);
+    await page.waitForTimeout(300);
+
+    expect(await page.evaluate(() => (window as unknown as { answers: unknown[] }).answers)).toEqual([
+      { jsonrpc: '2.0', method: 'ui/notifications/sandbox-proxy-ready', params: {} },
+      { jsonrpc: '2.0', method: 'first' },
+    ]);
+    expect(await proxyFrame(page)!.evaluate(() => document.querySelectorAll('iframe').length)).toBe(1);
     await page.close();
   });
 
