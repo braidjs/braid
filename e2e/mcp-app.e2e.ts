@@ -386,10 +386,9 @@ describe('<mcp-app> with the official MCP Apps SDK', () => {
       const proxy = (document.getElementById('proxy') as HTMLIFrameElement).contentWindow!;
       const channel = new MessageChannel();
       channel.port1.onmessage = (event) => (window as unknown as { answers: unknown[] }).answers.push(event.data);
-      sibling.contentWindow!.eval('(proxy, port) => proxy.postMessage({ braid: "braid:connect", v: 1 }, "*", [port])')(
-        proxy,
-        channel.port2,
-      );
+      // a function made in the sibling's realm, so the message's source is the sibling's window
+      const inSibling = sibling.contentWindow as unknown as { eval(source: string): (target: Window, port: MessagePort) => void };
+      inSibling.eval('(proxy, port) => proxy.postMessage({ braid: "braid:connect", v: 1 }, "*", [port])')(proxy, channel.port2);
     });
     await page.waitForTimeout(300);
     expect(await page.evaluate(() => (window as unknown as { answers: unknown[] }).answers)).toEqual([]);
