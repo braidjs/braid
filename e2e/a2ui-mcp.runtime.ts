@@ -30,7 +30,7 @@ window.a2uiMcp = {
       {
         versionNegotiation: { mode: era === 'modern' ? { pin: '2026-07-28' } : 'legacy' },
         // A2UI declared as a client capability, beside one of the client's own that must survive
-        capabilities: { elicitation: {}, ...a2uiClientCapabilities(element.capabilities) },
+        capabilities: a2uiClientCapabilities(element.capabilities, { elicitation: {} }),
       },
     );
     await client.connect(new StreamableHTTPClientTransport(new URL('/mcp', location.href)));
