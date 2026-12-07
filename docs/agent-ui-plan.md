@@ -76,7 +76,12 @@ app-only reserved tools (`a2ui_action`, `a2ui_error`, `a2ui_call_function`, `a2u
 which `a2uiMessageFromToolCall` decodes and refuses without A2UI capability. Proven in Chromium against
 the official SDKs on both protocol eras. Running it found that the server SDK moves the reserved `_meta`
 keys into `ctx.mcpReq.envelope` (readers take it), and that projection disabled gestures calling
-agent-run functions (`ProjectionOptions.agentFunctions`).
+agent-run functions (`ProjectionOptions.agentFunctions`). Review then found that a partial
+`io.modelcontextprotocol/clientCapabilities` in per-call `_meta` replaced the SDK client's own (A2UI is
+now declared once, with `a2uiClientCapabilities`, when the client is made), and closed the loops and
+leaks: nothing an `a2ui_error` call returns is reported back, only a gesture's own call is delegated and
+rate-limited, pending calls are dropped with their surface or their listener, and only tool-created
+surfaces send their data models, sized before they are copied.
 
 Follow-ups: `a2ui://` templates (`resourceUri`, `resources/read`, TTL cache, live-surface dedup) and
 `resource_link`; `surfaceId` namespacing for one element across servers or conversations; retrying
