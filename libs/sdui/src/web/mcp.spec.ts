@@ -642,4 +642,27 @@ describe('what goes back to the server', () => {
       (element.requestMeta()[A2UI_MCP_DATA_MODEL] as typeof sent).surfaces['trip']!.status,
     ).toBe('Changed');
   });
+
+  it('data models past the size a call carries are left off, counted before anything is copied', async () => {
+    const { element } = mount();
+    await element.pushToolResult(
+      a2uiToolResult({
+        text: 't',
+        messages: surface([{ id: 'root', component: 'Text', text: 'x' }], {
+          sendDataModel: true,
+          // a string is at most 100,000 characters: twelve of nearly that
+          dataModel: Object.fromEntries(
+            Array.from({ length: 12 }, (_, i) => [`k${i}`, 'x'.repeat(99_000)]),
+          ),
+        }),
+      }),
+    );
+    await flush(element);
+    expect(element.surfaces.get('trip')?.chars).toBeGreaterThan(1_000_000);
+    const clone = vi.spyOn(globalThis, 'structuredClone');
+    const meta = element.requestMeta();
+    expect(clone).not.toHaveBeenCalled();
+    const models = meta[A2UI_MCP_DATA_MODEL] as { surfaces?: object } | undefined;
+    expect(models?.surfaces ?? {}).toEqual({});
+  });
 });
