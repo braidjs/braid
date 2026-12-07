@@ -643,26 +643,109 @@ describe('what goes back to the server', () => {
     ).toBe('Changed');
   });
 
-  it('data models past the size a call carries are left off, counted before anything is copied', async () => {
+  it('past the size a call carries, the largest data models are left off, counted before copying', async () => {
     const { element } = mount();
+    // 180,000 numbers: few characters, but each a value written out — four messages of them
+    const numbers = Array.from({ length: 45_000 }, (_, i) => i * 1_000_003);
     await element.pushToolResult(
       a2uiToolResult({
         text: 't',
-        messages: surface([{ id: 'root', component: 'Text', text: 'x' }], {
-          sendDataModel: true,
-          // a string is at most 100,000 characters: twelve of nearly that
-          dataModel: Object.fromEntries(
-            Array.from({ length: 12 }, (_, i) => [`k${i}`, 'x'.repeat(99_000)]),
-          ),
-        }),
+        // the large one first: what is left off is chosen by size, not by order
+        messages: [
+          {
+            version: '1.0',
+            createSurface: {
+              surfaceId: 'big',
+              catalogId: A2UI_BASIC_CATALOG_ID,
+              sendDataModel: true,
+            },
+          },
+          ...[0, 1, 2, 3].map((i) => ({
+            version: '1.0',
+            updateDataModel: { surfaceId: 'big', path: `/n${i}`, value: numbers },
+          })),
+          ...surface([{ id: 'root', component: 'Text', text: 'x' }], {
+            sendDataModel: true,
+            dataModel: { status: 'Open' },
+          }),
+        ],
       }),
     );
     await flush(element);
-    expect(element.surfaces.get('trip')?.chars).toBeGreaterThan(1_000_000);
+    expect(element.surfaces.get('big')?.values).toBeGreaterThan(180_000);
     const clone = vi.spyOn(globalThis, 'structuredClone');
     const meta = element.requestMeta();
-    expect(clone).not.toHaveBeenCalled();
-    const models = meta[A2UI_MCP_DATA_MODEL] as { surfaces?: object } | undefined;
-    expect(models?.surfaces ?? {}).toEqual({});
+    // only the small one copied, and sent
+    expect(clone).toHaveBeenCalledTimes(1);
+    expect((meta[A2UI_MCP_DATA_MODEL] as { surfaces: object }).surfaces).toEqual({
+      trip: { status: 'Open' },
+    });
+  });
+
+  it('a person acting on a surface an error answer drew hears what goes wrong', async () => {
+    const { element, calls, messages } = mount((message) =>
+      'error' in message && calls.length === 1
+        ? a2uiToolResult({
+            text: 'here is a surface',
+            messages: surface(
+              bookButton({
+                functionCall: {
+                  '@call': 'quote',
+                  args: { seat: { '@call': 'pickSeat', args: {} } },
+                },
+              }),
+            ),
+          })
+        : a2uiToolResult({ text: 'ok' }),
+    );
+    element.push([
+      {
+        version: '1.0',
+        updateComponents: { surfaceId: 'nowhere', components: [] },
+      },
+    ]);
+    await flush(element);
+    await flush(element);
+    expect(calls.map((call) => call.name)).toEqual(['a2ui_error']);
+    click(element);
+    await flush(element);
+    expect(messages.slice(1).find((m) => 'error' in m)).toMatchObject({
+      error: { surfaceId: 'trip', message: expect.stringMatching(/pickSeat/) },
+    });
+  });
+
+  it('past 64 calls waiting, the oldest is forgotten: its answer settles nothing', async () => {
+    const waiting: ((result: unknown) => void)[] = [];
+    const { element, calls } = mount((message) =>
+      'callAgentFunction' in message
+        ? new Promise((resolve) => waiting.push(resolve))
+        : a2uiToolResult({ text: 'ok' }),
+    );
+    await element.pushToolResult(
+      a2uiToolResult({
+        text: 't',
+        messages: surface(
+          bookButton({
+            functionCall: { '@call': 'quote', args: { seat: { '@path': '/seat' } } },
+          }),
+          { dataModel: { status: 'Open', seat: '4A' } },
+        ),
+      }),
+    );
+    await flush(element);
+    // time runs fast while clicking: the rate limit is not what this is about
+    let at = performance.now();
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => (at += 10_000));
+    for (let i = 0; i <= AGENT_CALL_LIMITS.pending; i++) click(element);
+    clock.mockRestore();
+    await flush(element);
+    expect(waiting).toHaveLength(AGENT_CALL_LIMITS.pending + 1);
+    // every call answered without its agentFunctionResponse: only those still waiting say so
+    for (const resolve of waiting) resolve(a2uiToolResult({ text: 'forgot' }));
+    await flush(element);
+    await flush(element);
+    expect(calls.filter((call) => call.name === 'a2ui_error')).toHaveLength(
+      AGENT_CALL_LIMITS.pending,
+    );
   });
 });

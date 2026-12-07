@@ -119,6 +119,8 @@ export interface RenderOptions {
   readonly urlPolicy?: UrlPolicy;
   /** Sends a renderer-to-agent message (an action). */
   readonly dispatch: (message: A2uiRendererMessage) => void;
+  /** A person acted on the surface: called as an action starts, before anything is evaluated. */
+  readonly gesture?: () => void;
   /** Writes a value into the data model, by absolute pointer, and redraws. */
   readonly write: (pointer: string, value: unknown) => void;
   /** Reports a problem with the surface — `VALIDATION_FAILED` for an unknown component. */
@@ -478,6 +480,7 @@ export function renderSurface(
   ): void => {
     const action = context.raw(prop);
     if (!isRecord(action)) return;
+    options.gesture?.();
     if (!context.checks().valid) return;
     if (isRecord(action['event'])) {
       const event = action['event'];

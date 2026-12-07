@@ -50,7 +50,8 @@ import { type ComponentRegistry, drawSafely, renderSurface } from './render.js';
  * created, and what those calls return is applied. `requestMeta()` is the same `_meta` for the
  * host's own calls to that server. One element talks to one MCP server: a host with several
  * servers, or several conversations on one, gives each its own element. Nothing an `a2ui_error`
- * call returns is reported back, however wrong: one error answering another would not end.
+ * call returns is reported back, however wrong, until the agent changes that surface otherwise or
+ * a person acts on it: one error answering another would not end.
  *
  * A function a user's gesture calls and the renderer does not have is the agent's to run: it goes
  * out as `callAgentFunction`, and is settled by the agent's `agentFunctionResponse`. A call that
@@ -123,7 +124,8 @@ export const CALL_LIMITS = Object.freeze({ burst: 20, perSecond: 5 });
 /**
  * Functions handed to the agent: how many wait for an answer at once (past it the oldest is
  * forgotten, and its late answer dropped); the characters of one call's arguments; and how often
- * gestures may send them, a burst and then a few a second. A call past a limit is refused here.
+ * gestures may send them, a burst and then a few a second. A call past the size or the rate is
+ * refused here.
  */
 export const AGENT_CALL_LIMITS = Object.freeze({
   pending: 64,
@@ -160,11 +162,13 @@ const SLICE_MS = 8;
 /** Characters of one POST: past this, an action goes without its surface's data model. */
 const MAX_POST_CHARS = 4_000_000;
 /**
- * Characters of data model, as the surfaces count them, that one MCP call carries: past this it
- * goes without. Counted, not written out, since a call is sent on what the agent does as well as
- * on what people do.
+ * How much data model one MCP call carries, as the surfaces count it: characters of strings and
+ * keys, and `MODEL_VALUE_CHARS` for every value, about what a long number takes written out.
+ * Counted, not written out, since a call is sent on what the agent does as well as on what people
+ * do. Past it the largest models are left off first.
  */
-const MAX_TOOL_MODEL_CHARS = 1_000_000;
+const MAX_TOOL_MODEL_CHARS = 4_000_000;
+const MODEL_VALUE_CHARS = 24;
 /** Milliseconds a draw's layout may take before the element draws less text. */
 const LAYOUT_MS = 100;
 
@@ -237,7 +241,7 @@ export function defineA2uiSurface(
     readonly #snapshots = new Map<string, { revision: number; value: unknown }>();
     /**
      * Surfaces an `a2ui_error` call's answer last changed: what is wrong with them is not
-     * reported, until something else changes them.
+     * reported, until the agent changes them otherwise or a person acts on them.
      */
     readonly #quiet = new Set<string>();
 
@@ -293,18 +297,25 @@ export function defineA2uiSurface(
      * per change; none past `MAX_TOOL_MODEL_CHARS`, counted before anything is copied.
      */
     #toolDataModels(): Record<string, unknown> {
-      const surfaces = [...this.#toolSurfaces]
-        .map((id) => this.surfaces.get(id))
-        .filter((surface) => surface?.sendDataModel === true) as {
-        id: string;
-        revision: number;
-        chars: number;
-        dataModel: unknown;
-      }[];
+      const weight = (surface: { chars: number; values: number }) =>
+        surface.chars + surface.values * MODEL_VALUE_CHARS;
+      const surfaces = (
+        [...this.#toolSurfaces]
+          .map((id) => this.surfaces.get(id))
+          .filter((surface) => surface?.sendDataModel === true) as {
+          id: string;
+          revision: number;
+          chars: number;
+          values: number;
+          dataModel: unknown;
+        }[]
+      ).sort((a, b) => weight(a) - weight(b));
       const dataModels = Object.create(null) as Record<string, unknown>;
-      const chars = surfaces.reduce((sum, surface) => sum + surface.chars, 0);
-      if (chars > MAX_TOOL_MODEL_CHARS) return dataModels;
+      let total = 0;
       for (const surface of surfaces) {
+        // smallest first: past the limit the largest go without, not every one
+        total += weight(surface);
+        if (total > MAX_TOOL_MODEL_CHARS) break;
         let snapshot = this.#snapshots.get(surface.id);
         if (snapshot?.revision !== surface.revision) {
           snapshot = {
@@ -486,11 +497,20 @@ export function defineA2uiSurface(
       try {
         const message = parseA2uiMessage(raw);
         this.#accept(message);
+        const kind = messageKind(message);
         const surfaceId = messageSurfaceId(message);
-        if (surfaceId === undefined) return;
+        // only what changes a surface that is there: not a deletion, nor a function call
+        if (
+          surfaceId === undefined ||
+          !this.surfaces.get(surfaceId) ||
+          (kind !== 'createSurface' &&
+            kind !== 'updateComponents' &&
+            kind !== 'updateDataModel')
+        )
+          return;
         if (origin.quiet) this.#quiet.add(surfaceId);
         else this.#quiet.delete(surfaceId);
-        if (messageKind(message) === 'createSurface') {
+        if (kind === 'createSurface') {
           if (origin.tool) this.#toolSurfaces.add(surfaceId);
           else this.#toolSurfaces.delete(surfaceId);
         }
@@ -716,7 +736,11 @@ export function defineA2uiSurface(
               evaluator: this.#evaluatorFor(id),
               urlPolicy: options.urlPolicy,
               dispatch: (message) => this.#send(message),
+              // a person acted here: what goes wrong now is theirs to hear about, not part of
+              // the agent's answer to an error
+              gesture: () => this.#quiet.delete(id),
               write: (pointer, value) => {
+                this.#quiet.delete(id);
                 try {
                   this.surfaces.write(id, pointer, value);
                 } catch (error) {
@@ -767,12 +791,10 @@ export function defineA2uiSurface(
       name: string,
       args: Readonly<Record<string, unknown>>,
     ): void {
+      // a gesture: a person acted, so a refusal is told even on a surface an error answer drew
+      this.#quiet.delete(surfaceId);
       const refuse = (message: string) =>
         this.#problem(surfaceId, { code: 'EXPRESSION_ERROR', message });
-      if (!this.#agentBucket.take())
-        return refuse(
-          `"${name}": functions are handed to the agent more often than ${AGENT_CALL_LIMITS.perSecond} a second`,
-        );
       let copy: Record<string, unknown>;
       try {
         const text = JSON.stringify(args);
@@ -783,6 +805,11 @@ export function defineA2uiSurface(
           `"${name}": its arguments are larger than ${AGENT_CALL_LIMITS.chars} characters`,
         );
       }
+      // spent only on a call that would be sent
+      if (!this.#agentBucket.take())
+        return refuse(
+          `"${name}": functions are handed to the agent more often than ${AGENT_CALL_LIMITS.perSecond} a second`,
+        );
       const functionCallId = `${surfaceId}:${++this.#callSeq}:${Math.random().toString(36).slice(2, 10)}`;
       // past the limit the oldest is forgotten: its answer, if it comes, settles nothing
       if (this.#agentCalls.size >= AGENT_CALL_LIMITS.pending)

@@ -31,6 +31,8 @@ export interface A2uiSurfaceState {
   readonly revision: number;
   /** Characters of the data model's strings and keys, kept as it changes: its size, unwalked. */
   readonly chars: number;
+  /** The data model's values (each scalar, list and object), kept the same way. */
+  readonly values: number;
 }
 
 export interface AppliedMessage {
