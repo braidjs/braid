@@ -748,4 +748,55 @@ describe('what goes back to the server', () => {
       AGENT_CALL_LIMITS.pending,
     );
   });
+
+  it('typing into a surface an error answer drew ends its quiet; the agent calling a function there does not', async () => {
+    const answerSurface = surface([
+      { id: 'root', component: 'Column', children: ['name', 'broken'] },
+      { id: 'name', component: 'TextField', label: 'Name', value: { '@path': '/name' } },
+      { id: 'broken', component: 'Text', text: { '@call': 'nope' } },
+    ]);
+    const { element, calls } = mount((message) =>
+      'error' in message && calls.length === 1
+        ? a2uiToolResult({ text: 'here', messages: answerSurface })
+        : a2uiToolResult({ text: 'ok' }),
+    );
+    element.push([
+      { version: '1.0', updateComponents: { surfaceId: 'nowhere', components: [] } },
+    ]);
+    await flush(element);
+    await flush(element);
+    expect(calls.map((call) => call.name)).toEqual(['a2ui_error']);
+    // the agent asking the renderer something about that surface changes nothing there
+    await element.pushToolResult(
+      a2uiToolResult({
+        text: 't',
+        messages: [
+          {
+            version: '1.0',
+            callRendererFunction: {
+              surfaceId: 'trip',
+              functionCallId: 'f1',
+              callFunction: {
+                '@call': 'formatString',
+                catalogId: A2UI_BASIC_CATALOG_ID,
+                args: { value: 'x' },
+              },
+            },
+          },
+        ],
+      }),
+    );
+    await flush(element);
+    expect(calls.map((call) => call.name)).toEqual(['a2ui_error', 'a2ui_function_response']);
+    // a person typing does
+    const input = element.querySelector<HTMLInputElement>('[data-a2ui-id="name"] input')!;
+    input.value = 'Ada';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    await flush(element);
+    expect(calls.map((call) => call.name)).toEqual([
+      'a2ui_error',
+      'a2ui_function_response',
+      'a2ui_error',
+    ]);
+  });
 });
