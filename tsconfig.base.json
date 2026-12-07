@@ -19,6 +19,7 @@
       "@braidlabs/angular-router": ["./libs/angular/router/src/index.ts"],
       "@braidlabs/angular-workflow": ["./libs/angular/workflow/src/index.ts"],
       "@braidlabs/core": ["./libs/core/src/index.ts"],
+      "@braidlabs/core/mcp-app": ["./libs/core/src/mcp-app.ts"],
       "@braidlabs/angular": ["./libs/braid-angular/src/index.ts"],
       "@braidlabs/cli": ["./libs/braid-cli/src/index.ts"],
       "@braidlabs/console": ["./libs/braid-console/src/index.ts"],
