@@ -148,11 +148,17 @@ async function hostPage(): Promise<Page> {
   return page;
 }
 
+/**
+ * The view's frame, once the view is connected and the host has seen its `initialized`. The view's
+ * SDK counts itself connected as soon as it has sent `initialized`, a hop before the host has it;
+ * a host closed in that gap rightly skips teardown, which made the teardown tests race.
+ */
 async function viewFrame(page: Page): Promise<Frame> {
   for (let i = 0; i < 150; i++) {
     for (const frame of page.frames()) {
       if (frame.url() !== 'about:srcdoc') continue;
       if (await frame.evaluate(() => (window as { probe?: { connected: boolean } }).probe?.connected === true).catch(() => false)) {
+        await page.waitForFunction(() => (window as unknown as { events: unknown[][] }).events.some((e) => e[0] === 'initialized'));
         return frame;
       }
     }
