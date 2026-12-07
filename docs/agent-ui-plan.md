@@ -76,8 +76,8 @@ an endpoint answers reaches the host's origin.
 - Its `Origin` is never rewritten.
 
 The same review found that single-flight could join two users' MCP streams under a non-streaming
-manifest. That is fixed for every manifest. Proven over real HTTP (`libs/braid-gateway/src/mcp.spec.ts`,
-`mcp-kind.spec.ts`) and from Chromium (`e2e/mcp-server.e2e.ts`).
+manifest. That is fixed for every manifest. Proven over real HTTP (`libs/braid-gateway/src/mcp.spec.ts`), at the gateway's edge
+(`mcp-kind.spec.ts`) and from Chromium (`e2e/mcp-server.e2e.ts`).
 
 One finding went into the docs: a server answering a call in plain JSON sends its headers only with
 the result, so behind a gateway it answers over SSE or gets a `timeoutMs` above its slowest tool.

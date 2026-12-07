@@ -2,7 +2,7 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
-import { startMcpProbe, type McpProbe, type McpProbeOptions } from '../testing/mcp-probe.js';
+import { LEGACY_REFUSAL, startMcpProbe, type McpProbe, type McpProbeOptions } from '../testing/mcp-probe.js';
 import { createGateway, type GatewayOptions } from './gateway.js';
 import { toNodeMiddleware } from './node.js';
 import type { FragmentManifest } from './registry.js';
@@ -62,18 +62,20 @@ function connect(
     { name: 'test', version: '1.0.0' },
     options.negotiation ? ({ versionNegotiation: { mode: options.negotiation } } as never) : undefined,
   );
-  // what the gateway answered, as the client saw it
+  // what the gateway answered, as the client saw it: every status, and the body of every refusal
   const statuses: number[] = [];
+  const refusals: string[] = [];
   const transport = new StreamableHTTPClientTransport(mcpUrl, {
     ...(options.headers ? { requestInit: { headers: options.headers } } : {}),
     fetch: async (input, init) => {
       const response = await fetch(input, init);
       statuses.push(response.status);
+      if (response.status >= 400) refusals.push(await response.clone().text());
       return response;
     },
   });
   cleanup.push(() => client.close().catch(() => undefined));
-  return { client, transport, statuses };
+  return { client, transport, statuses, refusals };
 }
 
 const text = (result: unknown) => (result as { content: { text: string }[] }).content[0].text;
@@ -156,6 +158,8 @@ describe('MCP through the gateway', () => {
       await toSessioned.client.connect(toSessioned.transport);
       expect(toSessioned.client.getDiscoverResult()).toBeUndefined();
       expect(toSessioned.transport.sessionId).toBeDefined();
+      // the refusal the client fell back on reached it exactly as the server sent it
+      expect(toSessioned.refusals).toEqual([LEGACY_REFUSAL]);
       expect(text(await toSessioned.client.callTool({ name: 'echo', arguments: {} }))).toBe('echo');
     });
   });
@@ -222,14 +226,16 @@ describe('MCP through the gateway', () => {
       }
     });
 
-    it('lets a host supply the authorization the MCP server expects', async () => {
-      const { probe, mcpUrl } = await setup({ era: 'modern' }, {}, { additionalHeaders: { authorization: 'Bearer host-minted' } });
-      const { client, transport } = connect(mcpUrl, { negotiation: { pin: '2026-07-28' }, headers: { authorization: 'Bearer for-the-shell' } });
+    it('lets a host supply the authorization the MCP server expects, on every request', async () => {
+      const { probe, mcpUrl } = await setup({ era: 'sessioned' }, {}, { additionalHeaders: { authorization: 'Bearer host-minted' } });
+      const { client, transport } = connect(mcpUrl, { headers: { authorization: 'Bearer for-the-shell' } });
 
       await client.connect(transport);
       await client.callTool({ name: 'echo', arguments: {} });
+      await until(() => probe.openStreams() === 1);
+      await transport.terminateSession();
 
-      expect(probe.requests.length).toBeGreaterThan(1);
+      expect(new Set(probe.requests.map((request) => request.method))).toEqual(new Set(['POST', 'GET', 'DELETE']));
       for (const request of probe.requests) expect(request.headers.authorization).toBe('Bearer host-minted');
     });
   });

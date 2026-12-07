@@ -37,6 +37,13 @@ export interface McpProbeOptions {
   slowMs?: number;
 }
 
+/**
+ * How the sessioned probe refuses a request with no session that is not an initialize — a
+ * 2026-07-28 request among them: a JSON-RPC error as the SDK's own legacy transport words it, with
+ * no code the 2026-07-28 era defines, so a client falls back to `initialize`.
+ */
+export const LEGACY_REFUSAL = JSON.stringify({ jsonrpc: '2.0', error: { code: -32000, message: 'Bad Request: Server not initialized' }, id: null });
+
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function mcpServer(slowMs: number): McpServer {
@@ -77,13 +84,13 @@ export async function startMcpProbe(options: McpProbeOptions): Promise<McpProbe>
       if (!session) return Response.json({ jsonrpc: '2.0', error: { code: -32001, message: 'Session not found' }, id: null }, { status: 404 });
       return session.transport.handleRequest(request);
     }
-    // a request with no session must be an initialize; anything else — a 2026-07-28 request among
-    // them — is refused with an empty 400, which the spec says tells a client to fall back. That is
-    // this probe standing in for a 2025-era server, not one: the test proves the gateway passes the
-    // answer through, not how any particular older server words it
-    if (request.method !== 'POST') return new Response(null, { status: 400 });
+    // a request with no session must be an initialize; anything else is refused (see LEGACY_REFUSAL).
+    // This probe stands in for a 2025-era server: the tests prove the gateway passes the refusal
+    // through as sent, not how every older server words it
+    const refuse = () => new Response(LEGACY_REFUSAL, { status: 400, headers: { 'content-type': 'application/json' } });
+    if (request.method !== 'POST') return refuse();
     const body = await request.clone().json().catch(() => null);
-    if (!body || body.method !== 'initialize') return new Response(null, { status: 400 });
+    if (!body || body.method !== 'initialize') return refuse();
 
     const server = mcpServer(slowMs);
     const transport: WebStandardStreamableHTTPServerTransport = new WebStandardStreamableHTTPServerTransport({

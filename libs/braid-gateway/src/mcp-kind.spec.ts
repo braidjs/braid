@@ -85,16 +85,13 @@ describe("kind: 'mcp'", () => {
     expect(await sockets.resolveUpgrade(new Request('http://shell.test/__braid/frag/app/ws'))).not.toBeNull();
   });
 
-  it("passes the browser's Origin even in development, and never the page's Referer", async () => {
+  it.each(['development', 'production'] as const)("passes the browser's Origin as sent, and never the page's Referer (%s)", async (mode) => {
     const seen: Request[] = [];
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       seen.push(input as Request);
       return new Response('{}', { headers: { 'content-type': 'application/json' } });
     });
-    const gateway = createGateway({
-      mode: 'development',
-      registry: both('https://upstream.test' as never),
-    });
+    const gateway = createGateway({ mode, registry: both('https://upstream.test' as never) });
     const post = (id: string) =>
       gateway.handle(
         new Request(`https://shell.test/__braid/frag/${id}/mcp`, {
@@ -110,8 +107,14 @@ describe("kind: 'mcp'", () => {
     const [mcp, app] = seen;
     expect(mcp.headers.get('origin')).toBe('https://rebind.evil.example');
     expect(mcp.headers.get('referer')).toBeNull();
-    // a fragment's dev server is still told the request came from its own origin
-    expect(app.headers.get('origin')).toBe('https://upstream.test');
+    if (mode === 'development') {
+      // a fragment's dev server is still told the request came from its own origin
+      expect(app.headers.get('origin')).toBe('https://upstream.test');
+    } else {
+      // and in production a fragment still gets both, as it always has
+      expect(app.headers.get('origin')).toBe('https://rebind.evil.example');
+      expect(app.headers.get('referer')).toBe('https://shell.test/account?token=abc');
+    }
   });
 
   it('is marked in discovery, and left out of the App Directory', async () => {
