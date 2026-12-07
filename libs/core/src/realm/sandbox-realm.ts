@@ -261,10 +261,20 @@ export async function createSandboxRealm(init: SandboxRealmInit): Promise<Sandbo
     channel.port1.close();
     frame.remove();
   };
-  signal.addEventListener('abort', dispose, { once: true });
 
   const { promise, resolve, reject } = Promise.withResolvers<void>();
   let connected = false;
+
+  // Aborted mid-handshake, the wait ends at once: the timer and the window listener go with it
+  // (the `finally` below), rather than living on until the load timeout.
+  signal.addEventListener(
+    'abort',
+    () => {
+      dispose();
+      reject(signal.reason);
+    },
+    { once: true },
+  );
 
   /**
    * The guest speaks first, and the host answers that window and no other.

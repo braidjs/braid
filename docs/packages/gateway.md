@@ -32,6 +32,7 @@ npm install @braidlabs/gateway
 | `/__braid/realm/:id/*`   | Realm boot stubs                           | Serves minimal HTML stub to initialize hidden iframe runtimes.                    |
 | `/__braid/doc/:id/*`     | Prepared DOM payload                       | Serves rewritten, script-inert HTML for dynamic injection.                        |
 | `/__braid/preferences/*` | The signed-in user's JSON entries (opt-in) | Reads and writes per-user preferences; see [below](#per-user-preferences-opt-in). |
+| `/__braid/sandbox`       | The MCP Apps sandbox proxy (opt-in)        | Served only on the sandbox origin; see [below](#a-sandbox-origin-for-mcp-apps-opt-in). |
 
 A host mounted under a path it shares a domain with sets `createGateway({ basePath: '/manage' })`
 and `initBraid({ basePath: '/manage' })`; the namespaces then live at `/manage/__braid/…` and the
@@ -142,6 +143,8 @@ interface FragmentManifest {
   fallback?: 'placeholder' | 'omit' | 'error-html';
   /** Whether the page stream waits at this fragment's slot ('in-order', default) or streams past it. */
   stream?: 'in-order' | 'out-of-order';
+  /** Responses through /__braid/frag/:id/* may be long-lived (SSE, MCP Streamable HTTP): timeoutMs then bounds only the time to headers. */
+  streaming?: boolean;
   /** Let the browser fetch or render this fragment's pierced pages ahead of a click (with the gateway's `speculationRules`). */
   speculate?: 'prefetch' | 'prerender';
   /** Custom Element module entry (for custom-element adapter). */
@@ -207,6 +210,49 @@ What it does not change, and what to plan for:
   the slot shows whatever the host put in it.
 - **Hosts that hydrate the whole document** will find `<braid-late>` nodes before `</body>`, and
   may see them as a mismatch. Hydrate an app root instead of `document`.
+
+## Long-lived responses: server-sent events and streams
+
+`timeoutMs` bounds the whole of a forwarded response, body included, so a server-sent event stream
+through `/__braid/frag/:id/*` is cut off when the budget runs out. A fragment whose endpoint streams
+— server-sent events, a JSON-lines answer, an MCP server's Streamable HTTP — says so:
+
+```ts
+{ id: 'assistant', endpoint: 'https://assistant.internal', streaming: true }
+```
+
+`timeoutMs` then bounds the time to the response's headers, and the body flows until the endpoint
+ends it or the browser goes away; when it does, the gateway aborts its fetch to the endpoint rather
+than reading a stream nobody will receive. Such responses are never shared between callers. Pierced
+documents are unaffected and always bounded.
+
+## A sandbox origin for MCP Apps (opt-in)
+
+An MCP App view (`@braidlabs/core/mcp-app`) runs inside a sandbox proxy on an origin other than the
+host's. The gateway can be that origin: point a second hostname at it and name it.
+
+```ts
+createGateway({
+  registry,
+  sandbox: { origin: 'https://sandbox.example.com', hosts: ['https://app.example.com'] },
+});
+```
+
+A request is on the sandbox origin when its `Host` (or, with `trustForwardedHeaders`, the first
+`x-forwarded-host`) names the sandbox's hostname — and its port, if `origin` names one. The scheme and
+a default port are not compared, so TLS ending at a proxy, or a forwarded `:443`, cannot make the
+sandbox hostname serve the host's content.
+
+On the sandbox origin the gateway serves the proxy page at `/__braid/sandbox` and **nothing else**:
+pages, fragments and namespaces are a 404 there and sockets are refused (`toNodeUpgradeHandler`
+destroys them rather than passing them on; other bindings check `gateway.refusesUpgrade(request)`), so the origin never holds anything
+worth reaching. On any other origin the path is a 404. The page is static; an app's HTML reaches it by
+message, never by URL, and nothing is stored.
+
+Its only `Content-Security-Policy` directive is `frame-ancestors`, listing `hosts`. A `srcdoc`
+document inherits its parent's policy, so anything stricter on the proxy would also bind every app
+it frames; each app's own policy travels with its HTML. Behind a proxy you control, set
+`trustForwardedHeaders` so the gateway recognises the sandbox origin from `x-forwarded-host`.
 
 ## Instant navigations with Speculation Rules (opt-in)
 

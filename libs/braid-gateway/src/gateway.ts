@@ -30,6 +30,7 @@ import {
 import { createDiscoveryHandler, DiscoveryOptions } from './discovery.js';
 import { createPreferencesHandler, type PreferencesOptions } from './preferences.js';
 import { speculationRulesFor } from './speculation.js';
+import { createSandbox, type SandboxOptions } from './sandbox.js';
 import { createBreaker, type BreakerOptions } from './breaker.js';
 import { createSingleFlight, singleFlightKey } from './single-flight.js';
 import { scopeRequestCookies, scopeResponseCookies, scopeSetCookie, storagePartitionOf, withoutScopedCookies } from './cookie-scope.js';
@@ -338,6 +339,12 @@ export interface GatewayOptions {
    */
   basePath?: string;
   /**
+   * A second origin this gateway answers on, for sandboxing MCP App views
+   * (`@braidlabs/core/mcp-app`): on it the gateway serves the sandbox proxy at `/__braid/sandbox`
+   * and nothing else. See {@link SandboxOptions}.
+   */
+  sandbox?: SandboxOptions;
+  /**
    * Origins a fragment with `redirect: 'navigate'` may send the page to, beyond the host's own
    * origin and the fragment's own endpoint path — typically an identity provider.
    *
@@ -459,6 +466,12 @@ export interface BraidGateway {
    *          crossed too many gateways.
    */
   resolveUpgrade(request: Request): Promise<UpgradeTarget | null>;
+
+  /**
+   * Whether an upgrade must be refused outright rather than passed to the next handler: one that
+   * reached the gateway on its `sandbox` origin, which serves no socket of any kind.
+   */
+  refusesUpgrade(request: Request): boolean;
 
   /**
    * Reloads the registry source now and swaps in what it returns. Resolves once the new registry
@@ -607,6 +620,7 @@ export function createGateway(options: GatewayOptions): BraidGateway {
     }
   }
   let telemetryBroken = false;
+  const sandbox = createSandbox(options.sandbox, basePath, trustForwardedHeaders);
 
   /** The namespace route of a request under this gateway's mount, or null when it is not one. */
   function braidRoute(pathname: string) {
@@ -718,6 +732,10 @@ export function createGateway(options: GatewayOptions): BraidGateway {
 
     async handle(request: Request, next?: () => Promise<Response>): Promise<Response | null> {
       const requestUrl = new URL(request.url);
+
+      // First: on the sandbox origin nothing else is served, and the path is nobody else's.
+      const sandboxed = sandbox.handle(request, requestUrl);
+      if (sandboxed) return sandboxed;
 
       // Only fragment traffic loops: everything else here is answered locally or passed to the shell.
       if (hopCount(request) >= BRAID_MAX_HOPS && braidRoute(requestUrl.pathname)) {
@@ -876,11 +894,17 @@ export function createGateway(options: GatewayOptions): BraidGateway {
       }
     },
 
+    refusesUpgrade(request: Request): boolean {
+      return sandbox.serves(request, new URL(request.url));
+    },
+
     async resolveUpgrade(request: Request): Promise<UpgradeTarget | null> {
       const requestUrl = new URL(request.url);
 
       // a socket loops as easily as a fetch, and has no timeout to end it
       if (hopCount(request) >= BRAID_MAX_HOPS) return null;
+      // the sandbox origin serves its proxy page and nothing else, sockets included
+      if (sandbox.serves(request, requestUrl)) return null;
       const route = braidRoute(requestUrl.pathname);
 
       // only the fragment namespace carries live sockets; stubs and documents are plain GETs
@@ -1285,8 +1309,11 @@ export function createGateway(options: GatewayOptions): BraidGateway {
       fragmentRequest.headers.delete('if-modified-since');
     }
 
-    // per-fragment timeout budget from the manifest
-    const timeoutSignal = AbortSignal.timeout(fragment.timeoutMs);
+    // per-fragment timeout budget from the manifest: the whole response, or for a streaming
+    // namespace route the time to its headers (see `FragmentManifest.streaming`)
+    const streaming = passthrough && fragment.streaming === true;
+    const budget = streaming ? headersBudget(fragment.timeoutMs, request.signal) : null;
+    const timeoutSignal = budget ? budget.signal : AbortSignal.timeout(fragment.timeoutMs);
 
     // A tracing hook opens its span here and propagates it: after every other header, so its trace
     // context is the one the endpoint sees, whatever the caller sent.
@@ -1322,8 +1349,9 @@ export function createGateway(options: GatewayOptions): BraidGateway {
       // Coalesced only when the manifest declares no access rules. A gated fragment's response
       // depends on an authorization decision this layer has already made per-request, and sharing
       // one across two callers would share that decision with it.
+      // Never a stream: one caller going away would end it for every caller sharing it.
       const requestKey =
-        singleFlight && fragment.coalesce !== false && !hasAccessRules(fragment) && fragment.redirect !== 'navigate'
+        singleFlight && !streaming && fragment.coalesce !== false && !hasAccessRules(fragment) && fragment.redirect !== 'navigate'
           ? singleFlightKey(fragmentRequest, fragmentRequestUrl.href, extraHeaderNames)
           : null;
       // keyed by fragment too: two fragments' fetcher-function endpoints are asked for the same URL
@@ -1335,6 +1363,8 @@ export function createGateway(options: GatewayOptions): BraidGateway {
         return runFetch(fetchTelemetry, () => fragmentFetch(fragmentRequest, { redirect: 'manual', signal: timeoutSignal }));
       };
       const sentResponse = key ? await singleFlight!.run(key, send) : await send();
+      // headers are in: from here a streaming body runs until it ends or the client goes away
+      budget?.settle();
       // a function endpoint hands over its own bytes; only the platform fetch decodes them
       const response = forwardable(sentResponse, fragmentFetch === globalThis.fetch, codingsPinned);
 
@@ -1358,21 +1388,25 @@ export function createGateway(options: GatewayOptions): BraidGateway {
       });
       return { ok: true, response, fragmentRequestUrl, strippedUrl };
     } catch (error) {
-      breaker?.failed(fragment.id);
+      budget?.settle();
+      // the budget's own record: a streaming request's signal also ends when the client leaves
+      const timedOut = budget ? budget.timedOut : timeoutSignal.aborted;
+      // a caller who hung up says nothing about the endpoint
+      if (!budget?.callerLeft) breaker?.failed(fragment.id);
       emitFetch(
         fetchTelemetry,
         {
           kind: 'fragment-fetch',
           fragmentId: fragment.id,
           phase,
-          outcome: timeoutSignal.aborted ? 'timeout' : 'error',
+          outcome: timedOut ? 'timeout' : 'error',
           ...coalesced(),
           durationMs: performance.now() - startedAt,
           at: Date.now(),
         },
         error,
       );
-      return { ok: false, error, timedOut: timeoutSignal.aborted };
+      return { ok: false, error, timedOut };
     }
   }
 
@@ -2080,6 +2114,41 @@ const FETCH_DECODED_CODINGS = new Set(['gzip', 'x-gzip', 'deflate', 'br']);
  * connection, and a proxy in front may read the rest as its next response.
  */
 const HOP_BY_HOP_HEADERS = ['connection', 'keep-alive', 'proxy-connection', 'transfer-encoding', 'te', 'trailer', 'upgrade', 'proxy-authenticate', 'proxy-authorization'];
+
+/**
+ * The abort signal of a streaming namespace fetch: it fires when the endpoint has not sent its
+ * headers within `timeoutMs`, or when the caller goes away — before the headers or after, since a
+ * stream nobody reads would otherwise run as long as the endpoint keeps writing.
+ */
+function headersBudget(timeoutMs: number, callerSignal: AbortSignal | undefined) {
+  const controller = new AbortController();
+  let timedOut = false;
+  let callerLeft = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort(new DOMException(`no response headers within ${timeoutMs}ms`, 'TimeoutError'));
+  }, timeoutMs);
+  const onCallerAbort = () => {
+    callerLeft = true;
+    clearTimeout(timer);
+    controller.abort(callerSignal?.reason);
+  };
+  if (callerSignal?.aborted) onCallerAbort();
+  else callerSignal?.addEventListener('abort', onCallerAbort, { once: true });
+  return {
+    signal: controller.signal,
+    get timedOut() {
+      return timedOut;
+    },
+    get callerLeft() {
+      return callerLeft;
+    },
+    /** Headers are in, or the fetch failed: the time limit no longer applies. */
+    settle() {
+      clearTimeout(timer);
+    },
+  };
+}
 
 /**
  * An endpoint's response with headers that describe what the gateway will actually send.

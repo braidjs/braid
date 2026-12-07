@@ -19,6 +19,10 @@
       "types": "./src/index.d.ts",
       "default": "./src/index.js"
     },
+    "./mcp-app": {
+      "types": "./src/mcp-app.d.ts",
+      "default": "./src/mcp-app.js"
+    },
     "./package.json": "./package.json"
   },
   "publishConfig": {

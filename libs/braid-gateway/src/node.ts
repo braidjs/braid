@@ -33,8 +33,15 @@ export function toNodeMiddleware(
       writeHead: res.writeHead.bind(res),
     };
 
+    // The client hanging up — before the response finished — aborts the request's signal, which a
+    // streaming fragment's fetch follows, and stops the copy below.
+    const hangUp = new AbortController();
+    res.once('close', () => {
+      if (!res.writableFinished) hangUp.abort(new DOMException('the client went away', 'AbortError'));
+    });
+
     void (async () => {
-      const request = nodeRequestToWebRequest(req);
+      const request = nodeRequestToWebRequest(req, { signal: hangUp.signal });
 
       // the downstream handler must run at most once: if the gateway captured it and then
       // declined to produce a response, falling through to next() would run it a second time
@@ -78,8 +85,11 @@ export function toNodeMiddleware(
       native.writeHead(response.status, headers);
 
       const reader = response.body?.getReader();
+      // a stream with no reader at the other end would otherwise be read until the endpoint stops
+      const stopReading = () => void reader?.cancel().catch(() => undefined);
+      hangUp.signal.addEventListener('abort', stopReading, { once: true });
       try {
-        while (reader) {
+        while (reader && !hangUp.signal.aborted) {
           const { done, value } = await reader.read();
           if (done) break;
           native.write(value);
@@ -88,9 +98,12 @@ export function toNodeMiddleware(
       } catch (error) {
         // the rest of the endpoint's body is not going anywhere
         void reader?.cancel().catch(() => undefined);
+        // the client left, and the endpoint's body ended with it: nobody is waiting for an error
+        if (hangUp.signal.aborted) return;
         if ((error as { code?: string }).code !== 'ERR_HTTP_CONTENT_LENGTH_MISMATCH') throw error;
         res.destroy();
       } finally {
+        hangUp.signal.removeEventListener('abort', stopReading);
         reader?.releaseLock();
       }
     })().catch(next);
@@ -217,7 +230,13 @@ export function toNodeUpgradeHandler(
 ): (req: IncomingMessage, socket: Duplex, head: Buffer) => void {
   return (req, socket, head) => {
     void (async () => {
-      const target = await gateway.resolveUpgrade(nodeRequestToWebRequest(req, { bodyless: true }));
+      const request = nodeRequestToWebRequest(req, { bodyless: true });
+      // the sandbox origin: no socket, and not the app's either
+      if (gateway.refusesUpgrade(request)) {
+        socket.destroy();
+        return;
+      }
+      const target = await gateway.resolveUpgrade(request);
 
       if (!target) {
         if (next) next(req, socket, head);
@@ -289,7 +308,10 @@ export function toNodeUpgradeHandler(
   };
 }
 
-function nodeRequestToWebRequest(req: IncomingMessage, options: { bodyless?: boolean } = {}): Request {
+function nodeRequestToWebRequest(
+  req: IncomingMessage,
+  options: { bodyless?: boolean; signal?: AbortSignal } = {},
+): Request {
   const host = req.headers.host ?? 'localhost';
   const protocol = (req.socket as { encrypted?: boolean }).encrypted ? 'https' : 'http';
   const url = new URL(req.url ?? '/', `${protocol}://${host}`);
@@ -311,6 +333,7 @@ function nodeRequestToWebRequest(req: IncomingMessage, options: { bodyless?: boo
     method,
     headers,
     body: hasBody ? (Readable.toWeb(req) as unknown as BodyInit) : undefined,
+    ...(options.signal ? { signal: options.signal } : {}),
     // required by undici when a body stream is attached
     ...(hasBody ? { duplex: 'half' } : {}),
   } as RequestInit);

@@ -139,6 +139,16 @@ export interface FragmentManifest {
    */
   stream?: 'in-order' | 'out-of-order';
   /**
+   * Responses through `/__braid/frag/:id/*` may be long-lived: server-sent events, a streamed
+   * JSON-lines answer, an MCP server's Streamable HTTP stream.
+   *
+   * Without it, `timeoutMs` bounds the whole response, body included, so a stream is cut off when
+   * the budget runs out. With it, `timeoutMs` bounds the time to the response's headers, and the
+   * body then flows until the endpoint ends it or the client goes away. Such responses are never
+   * shared between callers. Piercing is unaffected: a pierced document is always bounded.
+   */
+  streaming?: boolean;
+  /**
    * Let the browser fetch this fragment's pages before the user follows a link to one, when the
    * gateway's `speculationRules` option is on. The pages are this fragment's `pierce` routes.
    *
@@ -365,6 +375,11 @@ export function normalizeManifest(manifest: FragmentManifest): ResolvedFragmentM
     throw new Error(
       `braid-gateway: manifest "${manifest.id}" declares stream: "${String(manifest.stream)}" — ` +
         `use "in-order" or "out-of-order"`,
+    );
+  }
+  if (manifest.streaming !== undefined && typeof manifest.streaming !== 'boolean') {
+    throw new Error(
+      `braid-gateway: manifest "${manifest.id}" declares streaming: ${JSON.stringify(manifest.streaming)} — use true or false`,
     );
   }
   if (manifest.redirect !== undefined && manifest.redirect !== 'error' && manifest.redirect !== 'navigate') {

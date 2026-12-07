@@ -83,6 +83,8 @@
     "@finos/fdc3-agent-proxy": "3.0.0",
     "@finos/fdc3-standard": "3.0.0",
     "@finos/fdc3-web-impl": "3.0.0",
+    "@modelcontextprotocol/core": "^2.4.0",
+    "@modelcontextprotocol/ext-apps": "^2.0.4",
     "@nestjs/schematics": "^11.0.0",
     "@nestjs/testing": "^11.2.7",
     "@nx/angular": "23.3.0",
@@ -143,7 +145,8 @@
     "webpack": "^5.101.3",
     "webpack-cli": "^7.0.0",
     "webpack-dev-server": "^5.2.1",
-    "yaml": "^2.9.1"
+    "yaml": "^2.9.1",
+    "zod": "^4.6.7"
   },
   "dependencies": {
     "@angular-architects/native-federation": "^22.2.2",

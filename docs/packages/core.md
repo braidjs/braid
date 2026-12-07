@@ -613,6 +613,66 @@ env.context.subscribe('job', (job) => job.finished && stop.abort(), { signal: st
 
 ---
 
+## MCP Apps
+
+`@braidlabs/core/mcp-app` hosts [MCP Apps](https://github.com/modelcontextprotocol/ext-apps)
+(2026-01-26, `io.modelcontextprotocol/ui`) inline: a tool's `ui://` resource, an HTML document, runs
+in a sandbox and talks to the host over JSON-RPC.
+
+```ts
+import { defineMcpAppElement } from '@braidlabs/core/mcp-app';
+defineMcpAppElement();
+
+const view = document.createElement('mcp-app');
+view.proxy = 'https://sandbox.example.com/__braid/sandbox';
+view.resource = { uri, html: contents.text, meta: contents._meta?.ui }; // from resources/read
+view.tools = tools;                       // from tools/list
+view.tool = calledTool;                   // the tool whose call this view shows
+view.handler = {
+  callTool: (params) => client.callTool(params),
+  openLink: (url) => window.open(url, '_blank', 'noopener'),
+  message: (params) => conversation.append(params),
+};
+document.body.append(view);
+view.toolInput = args;
+view.toolResult = result;
+```
+
+**Where it runs.** `proxy` is the sandbox page on another origin — the gateway's
+[sandbox origin](./gateway.md#a-sandbox-origin-for-mcp-apps-opt-in), or `MCP_APP_PROXY_HTML`
+served from any static origin. It is framed through the untrusted tier, so the cross-origin check and
+the refused sandbox tokens are the same, and the proxy runs in an opaque origin. Inside it the app's
+HTML runs in a second frame sandboxed to `allow-scripts` alone — an opaque origin with no cookies,
+storage or access to the host — under a Content-Security-Policy built from its resource's
+`_meta.ui.csp`: no network, nested frames or remote resources unless declared. The spec's inner frame
+also has `allow-same-origin`; this one does not, so an app that needs `localStorage` will not find it.
+An inner frame seen loading a second document is removed, and `mcp-app:error` fires. That is best
+effort, and the policy is not a boundary against sending data away: a frame can navigate itself to
+any URL, and nothing in the browser stops it. The resource's `_meta.ui.csp` is the server's choice;
+the host does not narrow it yet. At most 16 requests from one view are worked on at once, and a
+handler's own error messages are not passed to the view.
+
+**What the view may do.** `tools/call` reaches `handler.callTool` only for a tool in `tools` whose
+`_meta.ui.visibility` includes `app` (and, if set, in `allowedTools`); anything else is refused
+before the handler sees it. `resources/read` reaches `handler.readResource` only for URIs in
+`allowedResources`. `ui/open-link` accepts http(s) URLs only. `ui/message` is refused without a
+`message` handler. Browser features in `_meta.ui.permissions` are delegated only if listed in
+`grantedPermissions`.
+
+**What it is told.** The host context is presentation only — theme (the `theme` attribute, or the
+user's preference), locale (the `locale` attribute, the page's `lang`, or the browser's), time zone,
+width, `inline` display mode and the tool — never the user agent, platform or device. Nothing reaches
+the view before it says it is initialized, and the tool's input always arrives before its result.
+
+**Size and teardown.** The view's `size-changed` sets the element's height, up to `maxHeight`.
+`close()` sends `ui/resource-teardown`, waits up to `teardownTimeoutMs` (500 ms) for the view to
+save, then removes the element. Removing the element directly frees everything at once — a removed
+frame's document is already gone, so there is nobody left to ask.
+
+Events: `mcp-app:initialized`, `mcp-app:error` (detail: the error), `mcp-app:closed`.
+
+---
+
 ## Custom Element Adapter
 
 If a fragment publishes a native Web Component / Custom Element, configure it in the manifest without full document emulation:

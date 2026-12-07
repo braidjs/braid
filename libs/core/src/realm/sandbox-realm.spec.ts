@@ -185,6 +185,22 @@ describe('createSandboxRealm() handshake', () => {
     done();
   });
 
+  it('stops waiting, and stops listening, as soon as it is aborted', async () => {
+    // A load timeout longer than the test's own: only an immediate rejection passes.
+    const { realm, frame, done } = start(60_000);
+    const removed = vi.spyOn(window, 'removeEventListener');
+    const reply = vi.spyOn(frame.contentWindow!, 'postMessage');
+
+    done();
+
+    await expect(realm).rejects.toThrow();
+    expect(removed).toHaveBeenCalledWith('message', expect.any(Function));
+    // An announcement after the abort is not answered: no port goes to a frame nobody hosts.
+    announce(frame.contentWindow);
+    expect(reply).not.toHaveBeenCalled();
+    removed.mockRestore();
+  });
+
   it('does not treat the frame loading as connected', async () => {
     const { realm, frame, done } = start();
     frame.dispatchEvent(new Event('load'));
