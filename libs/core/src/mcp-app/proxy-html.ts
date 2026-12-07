@@ -56,11 +56,14 @@ export const MCP_APP_PROXY_HTML = `<!doctype html>
   const escapeAttribute = (value) =>
     value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
-  // The policy goes first in the document, ahead of anything that could load: after a leading
-  // doctype (so the page keeps its rendering mode), otherwise at the very start.
+  // The policy is the first element the parser sees, so it lands in the head ahead of anything that
+  // could run or load. A doctype keeps its place in front of it only when nothing but HTML
+  // whitespace precedes it: a comment can be closed early ("<!-->") with live markup after it, and a
+  // character the parser does not count as whitespace (U+00A0, U+FEFF) starts the body, where a
+  // policy meta is ignored. Anything else gets the policy at the very start, in quirks mode.
   const withPolicy = (html, policy) => {
     const meta = '<meta http-equiv="Content-Security-Policy" content="' + escapeAttribute(policy) + '">';
-    const lead = /^(?:\\uFEFF|\\s|<!--[\\s\\S]*?-->)*<!doctype[^>]*>/i.exec(html);
+    const lead = /^[\\t\\n\\f\\r ]*<!doctype[^>]*>/i.exec(html);
     return lead ? lead[0] + meta + html.slice(lead[0].length) : meta + html;
   };
 

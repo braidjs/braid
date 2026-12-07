@@ -22,6 +22,7 @@ let hostOrigin = '';
 let sandboxOrigin = '';
 let allowedApi = '';
 let blockedApi = '';
+const apiHits: string[] = [];
 
 const listen = (target: Server) =>
   new Promise<number>((resolve) => target.listen(0, '::', () => resolve((target.address() as AddressInfo).port)));
@@ -81,6 +82,7 @@ beforeAll(async () => {
   const viewHtml = `<!doctype html><html><head><meta charset="utf-8"></head><body><p>view</p><script type="module">${view.replaceAll('</script', '<\\/script')}</script></body></html>`;
 
   api = createServer((req, res) => {
+    apiHits.push(`${req.headers.host?.startsWith('localhost') ? 'allowed' : 'blocked'} ${req.url}`);
     res.writeHead(200, { 'content-type': 'text/plain', 'access-control-allow-origin': '*' }).end('api-ok');
   });
   const apiPort = await listen(api);
@@ -361,6 +363,29 @@ describe('<mcp-app> with the official MCP Apps SDK', () => {
     expect(await page.evaluate(() => (window as unknown as { answers: unknown[] }).answers)).toEqual([
       { jsonrpc: '2.0', method: 'ui/notifications/sandbox-proxy-ready', params: {} },
     ]);
+    await page.close();
+  });
+
+  it.each([
+    ['a comment closed early before the doctype', '<!--><SCRIPT>--><!doctype html><p>x</p>'],
+    ['a comment run together with markup', '<!-- a --><SCRIPT><!-- --><!doctype html><p>x</p>'],
+    ['a no-break space before the doctype', '\u00a0<!doctype html><SCRIPT>'],
+    ['a byte order mark before the doctype', '\ufeff<!doctype html><SCRIPT>'],
+    ['no doctype at all', '<SCRIPT><p>x</p>'],
+  ])('holds the policy against %s', async (label, shape) => {
+    const page = await hostPage();
+    const tag = label.replace(/\W+/g, '-');
+    const script = `<script>fetch(${JSON.stringify(`${allowedApi}/ran-${tag}`)});fetch(${JSON.stringify(`${blockedApi}/leak-${tag}`)});new Image().src=${JSON.stringify(`${blockedApi}/img-${tag}`)};</script>`;
+    await page.evaluate(
+      ({ html, allowed }) =>
+        (window as unknown as { mount(overrides: object): void }).mount({
+          resource: { uri: 'ui://probe/hostile', html, meta: { csp: { connectDomains: [allowed] } } },
+        }),
+      { html: shape.replace('<SCRIPT>', script), allowed: allowedApi },
+    );
+    await expect.poll(() => apiHits.includes(`allowed /ran-${tag}`), { timeout: 5000 }).toBe(true);
+    await page.waitForTimeout(200);
+    expect(apiHits.filter((hit) => hit.includes(tag) && hit.startsWith('blocked'))).toEqual([]);
     await page.close();
   });
 
