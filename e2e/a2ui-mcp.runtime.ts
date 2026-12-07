@@ -3,7 +3,7 @@
  * talking to the server through it. Bundled for the page by `bundleModule`.
  */
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
-import { a2uiRequestMeta } from '../libs/sdui/src/a2ui/mcp.js';
+import { a2uiClientCapabilities } from '../libs/sdui/src/a2ui/mcp.js';
 import { type A2uiSurfaceElement, defineA2uiSurface } from '../libs/sdui/src/web/element.js';
 
 declare global {
@@ -24,13 +24,17 @@ window.a2uiMcp = {
   element: () => element,
   async start(era) {
     defineA2uiSurface();
+    element = document.createElement('a2ui-surface') as A2uiSurfaceElement;
     const client = new Client(
       { name: 'a2ui-e2e', version: '1.0.0' },
-      { versionNegotiation: { mode: era === 'modern' ? { pin: '2026-07-28' } : 'legacy' } },
+      {
+        versionNegotiation: { mode: era === 'modern' ? { pin: '2026-07-28' } : 'legacy' },
+        // A2UI declared as a client capability, beside one of the client's own that must survive
+        capabilities: { elicitation: {}, ...a2uiClientCapabilities(element.capabilities) },
+      },
     );
     await client.connect(new StreamableHTTPClientTransport(new URL('/mcp', location.href)));
 
-    element = document.createElement('a2ui-surface') as A2uiSurfaceElement;
     // the action-url must go unused while callTool is set
     element.setAttribute('action-url', '/must-not-be-posted');
     element.callTool = (params) => {
@@ -43,7 +47,7 @@ window.a2uiMcp = {
     const result = await client.callTool({
       name: 'show_trip',
       arguments: {},
-      _meta: a2uiRequestMeta({ capabilities: element.capabilities }),
+      _meta: element.requestMeta(),
     });
     await element.pushToolResult(result);
     await element.settled();

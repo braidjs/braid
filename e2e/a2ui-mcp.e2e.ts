@@ -11,6 +11,7 @@ import {
   a2uiBasicCatalog,
   a2uiMessageFromToolCall,
   a2uiToolResult,
+  mcpRendererCapabilities,
   projectA2uiToolResult,
 } from '../libs/sdui/src/a2ui.js';
 
@@ -32,6 +33,8 @@ const posted: string[] = [];
 
 /** What the server was sent: each reserved-tool call as decoded, or the error it answered. */
 const received: { name: string; decoded: ReturnType<typeof a2uiMessageFromToolCall>; protocolVersion: unknown }[] = [];
+/** The host's own show_trip calls: the client capabilities the SDK sent, and what the server resolved. */
+const hostCalls: { clientCapabilities: unknown; resolved: ReturnType<typeof mcpRendererCapabilities> }[] = [];
 
 const TRIP = [
   {
@@ -87,7 +90,11 @@ function mcpServer(): Server {
     const params = request.params;
     // the SDK moves the reserved io.modelcontextprotocol/* keys out of params._meta
     const context = { envelope: ctx.mcpReq.envelope };
-    if (params.name === 'show_trip')
+    if (params.name === 'show_trip') {
+      hostCalls.push({
+        clientCapabilities: (ctx.mcpReq.envelope as Record<string, unknown> | undefined)?.['io.modelcontextprotocol/clientCapabilities'],
+        resolved: mcpRendererCapabilities(params, context),
+      });
       return projectA2uiToolResult({
         params,
         request: context,
@@ -98,6 +105,7 @@ function mcpServer(): Server {
         // quoteSeat is this server's to run, through a2ui_call_function
         projection: { agentFunctions: ['quoteSeat'] },
       }).result as never;
+    }
     const decoded = a2uiMessageFromToolCall(params, context);
     received.push({
       name: params.name,
@@ -165,6 +173,7 @@ afterAll(async () => {
 
 async function open(era: 'modern' | 'legacy'): Promise<{ page: Page; text: string; modern: boolean }> {
   received.length = 0;
+  hostCalls.length = 0;
   posted.length = 0;
   const page = await browser.newPage();
   await page.goto(origin);
@@ -181,6 +190,14 @@ describe.each(['modern', 'legacy'] as const)('A2UI over MCP (%s)', (era) => {
     expect(modern).toBe(era === 'modern');
     expect(text).toBe('Your trip: seat 4A, open.');
     expect(await statusText(page)).toBe('Open');
+    const capabilities = { '1.0': { supportedCatalogIds: [A2UI_BASIC_CATALOG_ID] } };
+    expect(hostCalls[0]?.resolved).toEqual({ rendererCapabilities: capabilities, optedIn: true });
+    if (era === 'modern')
+      // sent by the SDK itself, in every request: the A2UI extension beside the client's own
+      expect(hostCalls[0]?.clientCapabilities).toMatchObject({
+        elicitation: {},
+        extensions: { 'org.a2ui/ui': { rendererCapabilities: capabilities } },
+      });
 
     await page.locator('[data-a2ui-id="book"] button, button[data-a2ui-id="book"]').click();
     await expect.poll(() => statusText(page)).toBe('Booked 4A');
