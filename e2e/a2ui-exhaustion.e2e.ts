@@ -73,7 +73,8 @@ afterAll(async () => {
  * The longest main-thread gap, in a blank page, of drawing at once what the renderer's budgets let one
  * draw hold of its three costliest kinds of element: a Row of 98 texts of short words, 500 date-time
  * inputs and 100 video players. Measured by the same heartbeat as the cases, so it counts what they
- * count: script, style, layout and paint.
+ * count: script, style, layout and paint. The sizes are written here, not read from the renderer's
+ * limits, so that loosening a limit cannot enlarge the reference and so the budget with it.
  */
 async function drawReference(): Promise<number> {
   const context = await browser.newContext();
@@ -121,7 +122,11 @@ async function drawReference(): Promise<number> {
   }
 }
 
-/** BLOCK_MS scaled by how much slower than the reference machine this one draws the reference page. */
+/**
+ * BLOCK_MS scaled by how much slower than the reference machine this one draws the reference page:
+ * by the median of five, so one slow draw does not loosen the budget (each case is judged by its
+ * single worst gap).
+ */
 async function calibrate(): Promise<number> {
   await drawReference(); // warm
   const runs: number[] = [];

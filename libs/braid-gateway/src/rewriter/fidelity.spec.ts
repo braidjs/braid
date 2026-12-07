@@ -110,11 +110,13 @@ describe('throughput', () => {
  *
  * Eight times rather than four, because four separated too little: linear is 4 and quadratic 16, but a
  * quadratic tracker measured 10–15 (its linear part weighs on the small run) while a shared CI runner
- * measured linear code at up to 9.8, both either side of a limit of 8. At eight times, linear code
- * measures 8–10 and those quadratic trackers 30 and more, either side of a limit of 20.
+ * measured linear code at up to 9.8, both either side of a limit of 8. At eight times, these shapes
+ * measured up to 15 with every core busy (one tag of 250,000 distinct attributes costs a little more
+ * than linear in memory alone), and quadratic trackers 33–64: walking the open elements for each end
+ * tag, or reading an incomplete token again for each chunk.
  */
 const GROWTH = 8;
-const LINEAR_GROWTH_LIMIT = 20;
+const LINEAR_GROWTH_LIMIT = 24;
 async function growth(time: (size: number) => Promise<number>, small: number): Promise<{ small: number; large: number; ratio: number }> {
   await time(small); // warm
   let [best, bestLarge] = [Infinity, Infinity];
@@ -141,14 +143,14 @@ describe('cost on hostile markup', () => {
     ['a tag with many inline handlers', (n) => `<div ${Array.from({ length: n }, (_, i) => `on${String.fromCharCode(97 + (i % 26))}${i.toString(36).replace(/\d/g, 'z')}=x`).join(' ')}>`],
   ];
 
-  it.each(shapes)('%s: linear in the size of the input', async (_, shape) => {
+  it.each(shapes)('%s: linear in the size of the input', async (name, shape) => {
     const { small, large, ratio } = await growth(async (depth) => {
       const markup = shape(depth);
       const started = performance.now();
       await prepare(markup);
       return performance.now() - started;
     }, 5_000);
-    console.info(`${_}: 5,000 ${small.toFixed(1)} ms, 40,000 ${large.toFixed(1)} ms (${ratio.toFixed(1)}x)`);
+    console.info(`${name}: 5,000 ${small.toFixed(1)} ms, 40,000 ${large.toFixed(1)} ms (${ratio.toFixed(1)}x)`);
     expect(ratio).toBeLessThan(LINEAR_GROWTH_LIMIT);
   }, 120_000);
 });
@@ -171,7 +173,7 @@ describe('cost on long tokens split across many chunks', () => {
     ['script data', (n) => `<script><!--${'<s'.repeat(n / 2)}--></script>`],
   ];
 
-  it.each(shapes)('%s: linear in its length', async (_, shape) => {
+  it.each(shapes)('%s: linear in its length', async (name, shape) => {
     const time = async (size: number) => {
       const markup = shape(size);
       const chunks: string[] = [];
@@ -191,7 +193,7 @@ describe('cost on long tokens split across many chunks', () => {
       return performance.now() - started;
     };
     const { small, large, ratio } = await growth(time, 250_000);
-    console.info(`${_}: 0.25 MB ${small.toFixed(1)} ms, 2 MB ${large.toFixed(1)} ms (${ratio.toFixed(1)}x)`);
+    console.info(`${name}: 0.25 MB ${small.toFixed(1)} ms, 2 MB ${large.toFixed(1)} ms (${ratio.toFixed(1)}x)`);
     expect(ratio).toBeLessThan(LINEAR_GROWTH_LIMIT);
   }, 300_000);
 });
