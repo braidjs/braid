@@ -199,6 +199,12 @@ export interface A2uiToolResultOptions {
   readonly messages?: readonly unknown[];
   readonly structuredContent?: Readonly<Record<string, unknown>>;
   /**
+   * The surface `structuredContent` is that surface's whole data model for:
+   * `_meta["org.a2ui/ui"].structuredContentSurfaceId`. Without it a client binds `structuredContent`
+   * to nothing, so a tool that returns its data that way names the surface here.
+   */
+  readonly structuredContentSurfaceId?: string;
+  /**
    * Where the messages go. `resource` (the default): an `EmbeddedResource` for the user only,
    * which every A2UI-over-MCP client reads. `meta`: `_meta["org.a2ui/ui"].messages`, which keeps
    * the JSON out of a model's context even in hosts that ignore `audience`.
@@ -216,10 +222,11 @@ export function a2uiToolResult(
     throw new TypeError('a2ui mcp: a resource uri must be an a2ui:// uri');
   const content: McpContent[] = [{ type: 'text', text: options.text }];
   const messages = options.messages ?? [];
-  let meta: Record<string, unknown> | undefined;
+  const ui: Record<string, unknown> = {};
+  if (options.structuredContent && options.structuredContentSurfaceId !== undefined)
+    ui['structuredContentSurfaceId'] = options.structuredContentSurfaceId;
   if (messages.length > 0) {
-    if (options.carry === 'meta')
-      meta = { [A2UI_MCP_EXTENSION]: { messages: [...messages] } };
+    if (options.carry === 'meta') ui['messages'] = [...messages];
     else
       content.push({
         type: 'resource',
@@ -238,7 +245,7 @@ export function a2uiToolResult(
     ...(options.structuredContent
       ? { structuredContent: options.structuredContent }
       : {}),
-    ...(meta ? { _meta: meta } : {}),
+    ...(Object.keys(ui).length > 0 ? { _meta: { [A2UI_MCP_EXTENSION]: ui } } : {}),
   };
 }
 
@@ -512,22 +519,32 @@ export interface A2uiToolCallOptions {
 }
 
 /**
- * The A2UI entry of a client's capabilities — `{ extensions: { "org.a2ui/ui": { rendererCapabilities } } }`
- * — to merge into what an MCP client declares when it is made, so every 2026-07-28 request it
- * sends says it renders A2UI:
- * `new Client(info, { capabilities: { ...own, ...a2uiClientCapabilities(surface.capabilities) } })`.
+ * A client's capabilities with A2UI added — `extensions["org.a2ui/ui"].rendererCapabilities` — for
+ * an MCP client when it is made, so every 2026-07-28 request it sends says it renders A2UI:
+ * `new Client(info, { capabilities: a2uiClientCapabilities(surface.capabilities, own) })`.
+ * `own` is kept, its other `extensions` (MCP Apps, say) included: spreading an `extensions` object
+ * over another would replace them.
  */
-export function a2uiClientCapabilities(capabilities: unknown): {
-  extensions: { [A2UI_MCP_EXTENSION]: { rendererCapabilities: McpJson } };
+export function a2uiClientCapabilities<
+  Own extends object = Record<never, never>,
+>(
+  capabilities: unknown,
+  own?: Own,
+): Omit<Own, 'extensions'> & {
+  extensions: (Own extends { readonly extensions?: infer E } ? NonNullable<E> : unknown) & {
+    [A2UI_MCP_EXTENSION]: { rendererCapabilities: McpJson };
+  };
 } {
   return {
+    ...(own ?? {}),
     extensions: {
+      ...((own as { readonly extensions?: object } | undefined)?.extensions ?? {}),
       // a JSON copy, typed as JSON: what an SDK's capabilities schema accepts as it is
       [A2UI_MCP_EXTENSION]: {
         rendererCapabilities: JSON.parse(JSON.stringify(capabilities ?? {})) as McpJson,
       },
     },
-  };
+  } as never;
 }
 
 /** A JSON value, as MCP SDKs type them: mutable, so their schemas accept it unchanged. */

@@ -595,6 +595,19 @@ describe('the reserved tools', () => {
         [A2UI_MCP_EXTENSION]: { rendererCapabilities: capabilities },
       },
     });
+    // the client's own extensions survive: an MCP Apps host stays one
+    expect(
+      a2uiClientCapabilities(capabilities, {
+        elicitation: {},
+        extensions: { 'io.modelcontextprotocol/ui': { mimeTypes: ['text/html'] } },
+      }),
+    ).toEqual({
+      elicitation: {},
+      extensions: {
+        'io.modelcontextprotocol/ui': { mimeTypes: ['text/html'] },
+        [A2UI_MCP_EXTENSION]: { rendererCapabilities: capabilities },
+      },
+    });
     const withModel = a2uiToolCall(messages[0]!, {
       capabilities,
       dataModels: { trip: { a: 1 } },
@@ -752,5 +765,24 @@ describe('the reserved tools', () => {
     expect(a2uiToolResult({ text: 'ok' })).toEqual({
       content: [{ type: 'text', text: 'ok' }],
     });
+  });
+
+  it('a tool result names the surface its structuredContent is for, and a client binds it there', () => {
+    for (const carry of ['resource', 'meta'] as const) {
+      const result = a2uiToolResult({
+        text: 't',
+        carry,
+        messages: [
+          { version: '1.0', createSurface: { surfaceId: 'order', catalogId: A2UI_BASIC_CATALOG_ID } },
+        ],
+        structuredContent: { total: 3 },
+        structuredContentSurfaceId: 'order',
+      });
+      expect(result._meta?.[A2UI_MCP_EXTENSION]).toMatchObject({ structuredContentSurfaceId: 'order' });
+      expect(a2uiMessagesFromToolResult(result).messages.at(-1)).toEqual({
+        version: '1.0',
+        updateDataModel: { surfaceId: 'order', path: '/', value: { total: 3 } },
+      });
+    }
   });
 });
