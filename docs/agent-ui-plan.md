@@ -62,12 +62,26 @@ Registry manifests with `kind: 'mcp'`; Streamable HTTP forwarded with access rul
 scoping; `Mcp-Session-Id` passes through; nothing stored. The browser uses the official MCP SDK client
 against it.
 
-### P4 — A2UI over MCP (`@braidlabs/sdui/a2ui`)
+### P4 — A2UI over MCP (`@braidlabs/sdui/a2ui`) — built
 
 Pure functions: renderer capabilities from MCP `initialize` (`capabilities.a2ui.rendererCapabilities`)
 or `tools/call` `_meta.a2ui`, and a `CallToolResult` per renderer through the projector, with a text
 fallback. `<a2ui-surface>` accepts a tool result and sends actions back as `tools/call`; the web renderer
 sends `callAgentFunction` for functions it lacks.
+
+Built to the A2UI v1.0 MCP extension (`org.a2ui/ui`): capabilities read from 2026-07-28 `_meta` client
+capabilities first, then `_meta.a2ui`, then `initialize`; results carry messages in an `application/a2ui+json`
+`EmbeddedResource` (or `_meta["org.a2ui/ui"].messages`); actions, errors and function calls go to the four
+app-only reserved tools (`a2ui_action`, `a2ui_error`, `a2ui_call_function`, `a2ui_function_response`),
+which `a2uiMessageFromToolCall` decodes and refuses without A2UI capability. Proven in Chromium against
+the official SDKs on both protocol eras. Running it found that the server SDK moves the reserved `_meta`
+keys into `ctx.mcpReq.envelope` (readers take it), and that projection disabled gestures calling
+agent-run functions (`ProjectionOptions.agentFunctions`).
+
+Follow-ups: `a2ui://` templates (`resourceUri`, `resources/read`, TTL cache, live-surface dedup) and
+`resource_link`; `surfaceId` namespacing for one element across servers or conversations; retrying
+`input_required`; a capability for renderers that delegate agent functions, so `agentFunctions` need not
+be the agent's word about its renderers.
 
 ### P5 — `McpApp` in the web renderer
 

@@ -14,8 +14,37 @@ import {
   defineA2uiSurface,
 } from './element.js';
 
-beforeAll(() => {
+beforeAll(async () => {
   defineA2uiSurface();
+  // One draw before any test: a draw ends at DRAW_LIMITS.ms, and the first one in a cold jsdom on
+  // a loaded machine (a whole-repo CI run) can take that long — leaving a surface half drawn.
+  const warm = document.createElement('a2ui-surface') as A2uiSurfaceElement;
+  document.body.append(warm);
+  warm.push([
+    {
+      version: '1.0',
+      createSurface: { surfaceId: 'warm', catalogId: A2UI_BASIC_CATALOG_ID },
+    },
+    {
+      version: '1.0',
+      updateComponents: {
+        surfaceId: 'warm',
+        components: [
+          { id: 'root', component: 'Column', children: ['t', 'b'] },
+          { id: 't', component: 'Text', text: { '@path': '/x' } },
+          {
+            id: 'b',
+            component: 'Button',
+            child: 'l',
+            action: { event: { name: 'x' } },
+          },
+          { id: 'l', component: 'Text', text: 'x' },
+        ],
+      },
+    },
+  ]);
+  await warm.settled();
+  warm.remove();
 });
 
 afterEach(() => {
