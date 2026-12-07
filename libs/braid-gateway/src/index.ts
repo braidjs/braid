@@ -31,6 +31,7 @@ export type {
   FragmentFetchStart,
   FragmentFetchHooks,
 } from './telemetry.js';
+export type { SandboxOptions } from './sandbox.js';
 export { fragmentBaggage } from './baggage.js';
 export type { BaggageOptions } from './baggage.js';
 export {

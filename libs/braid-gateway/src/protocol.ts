@@ -34,6 +34,9 @@ export const BRAID_NAMESPACE_PREFIX = BRAID_FRAGMENT_PREFIX;
 export const BRAID_SERVICE_WORKER_PATH = '/__braid/sw.js';
 
 /** The Speculation Rules the gateway derives from its registry, served only when `speculationRules` is on. */
+/** The MCP Apps sandbox proxy page, served only on the gateway's sandbox origin (see `sandbox.ts`). */
+export const BRAID_SANDBOX_PATH = '/__braid/sandbox';
+
 export const BRAID_SPECULATION_RULES_PATH = '/__braid/speculation-rules.json';
 
 /** The web-vitals collector, served only when telemetry's `webVitals` is on. */

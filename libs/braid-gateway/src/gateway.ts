@@ -30,6 +30,7 @@ import {
 import { createDiscoveryHandler, DiscoveryOptions } from './discovery.js';
 import { createPreferencesHandler, type PreferencesOptions } from './preferences.js';
 import { speculationRulesFor } from './speculation.js';
+import { createSandbox, type SandboxOptions } from './sandbox.js';
 import { createBreaker, type BreakerOptions } from './breaker.js';
 import { createSingleFlight, singleFlightKey } from './single-flight.js';
 import { scopeRequestCookies, scopeResponseCookies, scopeSetCookie, storagePartitionOf, withoutScopedCookies } from './cookie-scope.js';
@@ -338,6 +339,12 @@ export interface GatewayOptions {
    */
   basePath?: string;
   /**
+   * A second origin this gateway answers on, for sandboxing MCP App views
+   * (`@braidlabs/core/mcp-app`): on it the gateway serves the sandbox proxy at `/__braid/sandbox`
+   * and nothing else. See {@link SandboxOptions}.
+   */
+  sandbox?: SandboxOptions;
+  /**
    * Origins a fragment with `redirect: 'navigate'` may send the page to, beyond the host's own
    * origin and the fragment's own endpoint path — typically an identity provider.
    *
@@ -607,6 +614,7 @@ export function createGateway(options: GatewayOptions): BraidGateway {
     }
   }
   let telemetryBroken = false;
+  const sandbox = createSandbox(options.sandbox, basePath, trustForwardedHeaders);
 
   /** The namespace route of a request under this gateway's mount, or null when it is not one. */
   function braidRoute(pathname: string) {
@@ -718,6 +726,10 @@ export function createGateway(options: GatewayOptions): BraidGateway {
 
     async handle(request: Request, next?: () => Promise<Response>): Promise<Response | null> {
       const requestUrl = new URL(request.url);
+
+      // First: on the sandbox origin nothing else is served, and the path is nobody else's.
+      const sandboxed = sandbox.handle(request, requestUrl);
+      if (sandboxed) return sandboxed;
 
       // Only fragment traffic loops: everything else here is answered locally or passed to the shell.
       if (hopCount(request) >= BRAID_MAX_HOPS && braidRoute(requestUrl.pathname)) {
@@ -881,6 +893,8 @@ export function createGateway(options: GatewayOptions): BraidGateway {
 
       // a socket loops as easily as a fetch, and has no timeout to end it
       if (hopCount(request) >= BRAID_MAX_HOPS) return null;
+      // the sandbox origin serves its proxy page and nothing else, sockets included
+      if (sandbox.serves(request, requestUrl)) return null;
       const route = braidRoute(requestUrl.pathname);
 
       // only the fragment namespace carries live sockets; stubs and documents are plain GETs
