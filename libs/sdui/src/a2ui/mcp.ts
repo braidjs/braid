@@ -43,6 +43,7 @@ export const A2UI_MCP_EXTENSION = 'org.a2ui/ui';
 export const A2UI_MCP_DATA_MODEL = 'org.a2ui/rendererDataModel';
 const CLIENT_CAPABILITIES = 'io.modelcontextprotocol/clientCapabilities';
 const PROTOCOL_VERSION = 'io.modelcontextprotocol/protocolVersion';
+const MCP_APPS_EXTENSION = 'io.modelcontextprotocol/ui';
 
 /** The reserved tool for each renderer-to-agent message. */
 export const A2UI_TOOL_NAMES = Object.freeze({
@@ -211,6 +212,8 @@ export interface A2uiToolResultOptions {
 export function a2uiToolResult(
   options: A2uiToolResultOptions,
 ): McpCallToolResult {
+  if (options.uri !== undefined && !options.uri.startsWith('a2ui://'))
+    throw new TypeError('a2ui mcp: a resource uri must be an a2ui:// uri');
   const content: McpContent[] = [{ type: 'text', text: options.text }];
   const messages = options.messages ?? [];
   let meta: Record<string, unknown> | undefined;
@@ -347,13 +350,28 @@ export interface ToolResultMessages {
   readonly errors: readonly A2uiError[];
 }
 
-/** Characters of one resource's text: a list of messages, each at most a message's length. */
+/**
+ * Characters of A2UI text in one result, across all its resources: as much as one `push()` of
+ * text may be. Past it, the rest of the result is not read.
+ */
 const MAX_RESOURCE_CHARS = A2UI_LIMITS.messageChars * 8;
+/** Blocks refused in one result before the rest of it is not read. */
+const MAX_REFUSED_BLOCKS = 100;
+
+/** `application/a2ui+json`, in any case, with or without parameters (`; charset=utf-8`). */
+function isA2uiMimeType(value: unknown): boolean {
+  return (
+    typeof value === 'string' &&
+    value.split(';')[0]!.trim().toLowerCase() === A2UI_MIME_TYPE
+  );
+}
 
 /**
  * The A2UI messages in a tool's result, in the extension's order: `_meta["org.a2ui/ui"].messages`,
- * then each `application/a2ui+json` resource, then `structuredContent` as the root data of the one
- * surface the result is about.
+ * then each `application/a2ui+json` resource, then `structuredContent` as the root data of the
+ * surface `_meta["org.a2ui/ui"].structuredContentSurfaceId` names. (The extension also binds it to
+ * the one surface a call's layout template declares; templates are not read here, so a result that
+ * does not name its surface leaves `structuredContent` for whoever called the tool.)
  *
  * A failed call (`isError`), or one not yet complete (`input_required`), has none. Resources meant
  * for the model only (`audience` without `"user"`) are not drawn.
@@ -398,24 +416,40 @@ export function a2uiMessagesFromToolResult(
   }
 
   const content = Array.isArray(result['content']) ? result['content'] : [];
+  let chars = 0;
   for (const block of content) {
+    if (
+      messages.length >= A2UI_LIMITS.messages ||
+      errors.length > MAX_REFUSED_BLOCKS
+    )
+      break;
     if (!isRecord(block) || block['type'] !== 'resource') continue;
     const resource = block['resource'];
-    if (!isRecord(resource) || resource['mimeType'] !== A2UI_MIME_TYPE)
-      continue;
+    if (!isRecord(resource) || !isA2uiMimeType(resource['mimeType'])) continue;
     const audience = at(block, 'annotations', 'audience');
     if (Array.isArray(audience) && !audience.includes('user')) continue;
     const text = resource['text'];
     const uri = typeof resource['uri'] === 'string' ? resource['uri'] : '';
-    if (typeof text !== 'string' || text.length > MAX_RESOURCE_CHARS) {
+    if (typeof text !== 'string') {
       errors.push(
         new A2uiError(
           'VALIDATION_FAILED',
-          `the A2UI resource "${uri.slice(0, 200)}" has no text, or more than ${MAX_RESOURCE_CHARS} characters`,
+          `the A2UI resource "${uri.slice(0, 200)}" has no text`,
           '',
         ),
       );
       continue;
+    }
+    chars += text.length;
+    if (chars > MAX_RESOURCE_CHARS) {
+      errors.push(
+        new A2uiError(
+          'VALIDATION_FAILED',
+          `a tool result has more than ${MAX_RESOURCE_CHARS} characters of A2UI; the rest is not read`,
+          '',
+        ),
+      );
+      break;
     }
     let parsed: unknown;
     try {
@@ -437,15 +471,9 @@ export function a2uiMessagesFromToolResult(
   const structured = result['structuredContent'];
   if (isRecord(structured)) {
     const named = at(ui, 'structuredContentSurfaceId');
-    const surfaces = new Set(
-      messages.map(surfaceOf).filter((id): id is string => id !== undefined),
-    );
-    const target =
-      typeof named === 'string'
-        ? named
-        : surfaces.size === 1
-          ? [...surfaces][0]
-          : undefined;
+    // Named, or nothing: a guess would replace the whole data model of a surface the result only
+    // happened to mention, with data that was meant for the model.
+    const target = typeof named === 'string' ? named : undefined;
     const updated = messages.some(
       (message) =>
         surfaceOf(message) === target &&
@@ -473,12 +501,47 @@ export interface A2uiToolCallOptions {
    * only those owned by the server this call goes to.
    */
   readonly dataModels?: Readonly<Record<string, unknown>>;
+  /**
+   * The client's own capabilities, for a caller that writes 2026-07-28 `_meta` itself: given, the
+   * request's `io.modelcontextprotocol/clientCapabilities` is these with A2UI added. Not given, that
+   * key is not written at all — an SDK client merges `_meta` one level deep, so a partial value
+   * would replace everything else the client declares. Give the SDK client
+   * {@link a2uiClientCapabilities} when it is made instead.
+   */
+  readonly clientCapabilities?: Readonly<Record<string, unknown>>;
 }
 
 /**
+ * The A2UI entry of a client's capabilities — `{ extensions: { "org.a2ui/ui": { rendererCapabilities } } }`
+ * — to merge into what an MCP client declares when it is made, so every 2026-07-28 request it
+ * sends says it renders A2UI:
+ * `new Client(info, { capabilities: { ...own, ...a2uiClientCapabilities(surface.capabilities) } })`.
+ */
+export function a2uiClientCapabilities(capabilities: unknown): {
+  extensions: { [A2UI_MCP_EXTENSION]: { rendererCapabilities: McpJson } };
+} {
+  return {
+    extensions: {
+      // a JSON copy, typed as JSON: what an SDK's capabilities schema accepts as it is
+      [A2UI_MCP_EXTENSION]: {
+        rendererCapabilities: JSON.parse(JSON.stringify(capabilities ?? {})) as McpJson,
+      },
+    },
+  };
+}
+
+/** A JSON value, as MCP SDKs type them: mutable, so their schemas accept it unchanged. */
+export type McpJson =
+  | string
+  | number
+  | boolean
+  | null
+  | McpJson[]
+  | { [key: string]: McpJson };
+
+/**
  * A renderer's message as the `tools/call` the extension maps it to, for the server that owns the
- * surface. `_meta` declares A2UI both ways — 2026-07-28 client capabilities and legacy `a2ui` —
- * since a server reads the first it finds, and some clients replace the former with their own.
+ * surface, with {@link a2uiRequestMeta}'s `_meta`.
  */
 export function a2uiToolCall(
   message: A2uiRendererMessage,
@@ -502,8 +565,11 @@ export function a2uiToolCall(
 /**
  * The `_meta` that declares an A2UI renderer on any request — a host's own `tools/call` of a
  * domain tool included, so the server knows what it may answer with: the renderer's capabilities
- * under both 2026-07-28 client capabilities and legacy `a2ui`, and the synchronized data model
- * when there is one. Merge it into the request's `_meta`.
+ * under legacy `a2ui` (which servers of both eras read, after the 2026-07-28 client capabilities),
+ * and the synchronized data model when there is one. Merge it into the request's `_meta`.
+ *
+ * Declaring A2UI is not proof a person acted: a host that sends this on its model's calls too must
+ * still keep the four reserved tools from its model, and refuse a model's call to one.
  */
 export function a2uiRequestMeta(
   options: A2uiToolCallOptions,
@@ -514,10 +580,21 @@ export function a2uiRequestMeta(
     Object.keys(models).length > 0
       ? { version: '1.0', surfaces: { ...models } }
       : undefined;
+  const own = options.clientCapabilities;
+  const ownExtensions =
+    own && isRecord(own['extensions']) ? own['extensions'] : {};
   return {
-    [CLIENT_CAPABILITIES]: {
-      extensions: { [A2UI_MCP_EXTENSION]: { rendererCapabilities } },
-    },
+    ...(own
+      ? {
+          [CLIENT_CAPABILITIES]: {
+            ...own,
+            extensions: {
+              ...ownExtensions,
+              [A2UI_MCP_EXTENSION]: { rendererCapabilities },
+            },
+          },
+        }
+      : {}),
     a2ui: {
       rendererCapabilities,
       ...(dataModel ? { rendererDataModel: dataModel } : {}),
@@ -665,10 +742,15 @@ export function a2uiMessageFromToolCall(
   const capabilities = mcpRendererCapabilities(params, {
     initialize: context.initialize,
   });
+  // An MCP Apps host proxying an A2UI view declares that extension instead; it, too, keeps
+  // app-only tools from its model. These tools are declared app-only for both.
+  const appsHost = isRecord(
+    at(params, '_meta', CLIENT_CAPABILITIES, 'extensions', MCP_APPS_EXTENSION),
+  );
   // 2026-07-28 and later carry their version in every request; a legacy one says nothing here
   const version = at(params, '_meta', PROTOCOL_VERSION);
   const modern = typeof version === 'string' && version >= '2026-07-28';
-  if (!capabilities.optedIn)
+  if (!capabilities.optedIn && !appsHost)
     return {
       ok: false,
       error: modern

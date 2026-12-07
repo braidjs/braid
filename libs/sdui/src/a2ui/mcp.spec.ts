@@ -14,6 +14,7 @@ import {
   A2UI_MCP_EXTENSION,
   A2UI_RESERVED_TOOLS,
   A2UI_TOOL_NAMES,
+  a2uiClientCapabilities,
   a2uiMessageFromToolCall,
   a2uiMessagesFromToolResult,
   a2uiToolCall,
@@ -320,6 +321,16 @@ describe('functions the agent runs', () => {
     expect(root['@checks']).toBeUndefined();
   });
 
+  it('only a functionCall action’s own call: one in an event’s context is still checked', () => {
+    const inContext = {
+      event: {
+        name: 'buy',
+        context: { price: { '@call': 'quoteSeat', args: {} } },
+      },
+    };
+    expect(project(inContext, ['quoteSeat'])['@checks']).toBeDefined();
+  });
+
   it('what its arguments compute is still the renderer’s, and still checked', () => {
     const nested = {
       functionCall: {
@@ -357,7 +368,12 @@ describe('a tool result, taken apart for a renderer', () => {
         resource(JSON.stringify(m('s', 3))), // a bare message is a list of one
       ],
       structuredContent: { total: 9 },
-      _meta: { [A2UI_MCP_EXTENSION]: { messages: [m('s', 1)] } },
+      _meta: {
+        [A2UI_MCP_EXTENSION]: {
+          messages: [m('s', 1)],
+          structuredContentSurfaceId: 's',
+        },
+      },
     });
     expect(errors).toEqual([]);
     expect(messages).toEqual([
@@ -419,13 +435,15 @@ describe('a tool result, taken apart for a renderer', () => {
         updateDataModel: { surfaceId: 'named', path: '/', value: { a: 1 } },
       },
     ]);
-    // two surfaces and no name: no target
+    // Not named, not bound — even when the result is about one surface. An action's answer that
+    // redraws a form and returns structuredContent for the model must not replace the form's data.
     expect(
       a2uiMessagesFromToolResult({
-        content: [resource(JSON.stringify([m('s', 1), m('t', 2)]))],
-        structuredContent: { a: 1 },
+        content: [resource(JSON.stringify([m('s', 1)]))],
+        structuredContent: { orderId: 7 },
       }).messages,
-    ).toHaveLength(2);
+    ).toEqual([m('s', 1)]);
+    const named = { [A2UI_MCP_EXTENSION]: { structuredContentSurfaceId: 's' } };
     // the call already updates the surface's data: structuredContent is not applied over it
     const updated = {
       version: '1.0',
@@ -435,6 +453,7 @@ describe('a tool result, taken apart for a renderer', () => {
       a2uiMessagesFromToolResult({
         content: [resource(JSON.stringify([m('s', 1), updated]))],
         structuredContent: { a: 1 },
+        _meta: named,
       }).messages,
     ).toEqual([m('s', 1), updated]);
     const created = {
@@ -445,8 +464,42 @@ describe('a tool result, taken apart for a renderer', () => {
       a2uiMessagesFromToolResult({
         content: [resource(JSON.stringify([created]))],
         structuredContent: { a: 1 },
+        _meta: named,
       }).messages,
     ).toEqual([created]);
+  });
+
+  it('reads the media type with parameters and in any case', () => {
+    const block = (mimeType: string) => ({
+      type: 'resource',
+      resource: {
+        uri: 'a2ui://x',
+        mimeType,
+        text: JSON.stringify([m('s', 1)]),
+      },
+    });
+    expect(
+      a2uiMessagesFromToolResult({
+        content: [
+          block('application/a2ui+json; charset=utf-8'),
+          block('Application/A2UI+JSON'),
+          block('application/json+a2ui'),
+        ],
+      }).messages,
+    ).toHaveLength(2);
+  });
+
+  it('stops reading at its limits: characters across resources, and refused blocks', () => {
+    const big = resource(JSON.stringify([m('s', 1)]) + ' '.repeat(9_000_000));
+    const capped = a2uiMessagesFromToolResult({ content: [big, big, big] });
+    expect(capped.messages).toHaveLength(1);
+    expect(capped.errors.map((e) => e.message)).toEqual([
+      expect.stringMatching(/the rest is not read/),
+    ]);
+    const refused = a2uiMessagesFromToolResult({
+      content: Array.from({ length: 500 }, () => resource('{')),
+    });
+    expect(refused.errors.length).toBeLessThanOrEqual(101);
   });
 
   it('a malformed _meta list and an oversized resource are errors', () => {
@@ -519,15 +572,28 @@ describe('the reserved tools', () => {
     ]);
   });
 
-  it('declares A2UI both ways, and the data model only when there is one', () => {
+  it('declares A2UI under legacy a2ui, never as a partial 2026 client-capabilities value', () => {
+    // an SDK client merges _meta one level deep: a partial value would replace all it declares
     const call = a2uiToolCall(messages[0]!, { capabilities });
     expect(call._meta).toEqual({
-      [CAPS]: {
-        extensions: {
-          [A2UI_MCP_EXTENSION]: { rendererCapabilities: capabilities },
-        },
-      },
       a2ui: { rendererCapabilities: capabilities },
+    });
+    // given the client's own, the 2026 key is those with A2UI added
+    const own = { elicitation: {}, extensions: { 'acme/x': {} } };
+    expect(
+      a2uiToolCall(messages[0]!, { capabilities, clientCapabilities: own })
+        ._meta?.[CAPS],
+    ).toEqual({
+      elicitation: {},
+      extensions: {
+        'acme/x': {},
+        [A2UI_MCP_EXTENSION]: { rendererCapabilities: capabilities },
+      },
+    });
+    expect(a2uiClientCapabilities(capabilities)).toEqual({
+      extensions: {
+        [A2UI_MCP_EXTENSION]: { rendererCapabilities: capabilities },
+      },
     });
     const withModel = a2uiToolCall(messages[0]!, {
       capabilities,
@@ -537,11 +603,28 @@ describe('the reserved tools', () => {
       version: '1.0',
       surfaces: { trip: { a: 1 } },
     });
-    // a client that replaces the 2026 capabilities with its own still declares A2UI
-    const { [CAPS]: _dropped, ...legacyOnly } = call._meta!;
-    expect(a2uiMessageFromToolCall({ ...call, _meta: legacyOnly })?.ok).toBe(
-      true,
-    );
+    expect(a2uiMessageFromToolCall(call)?.ok).toBe(true);
+  });
+
+  it('accepts an MCP Apps host proxying an A2UI view, as the extension says it should', () => {
+    const args = (a2uiToolCall(messages[0]!, { capabilities }).arguments ??
+      {}) as object;
+    expect(
+      a2uiMessageFromToolCall({
+        name: 'a2ui_action',
+        arguments: args,
+        _meta: {
+          'io.modelcontextprotocol/protocolVersion': '2026-07-28',
+          [CAPS]: { extensions: { 'io.modelcontextprotocol/ui': {} } },
+        },
+      })?.ok,
+    ).toBe(true);
+  });
+
+  it('a resource uri must be an a2ui:// uri', () => {
+    expect(() =>
+      a2uiToolResult({ text: 't', messages: [{}], uri: 'https://x.example/a' }),
+    ).toThrow(TypeError);
   });
 
   it('refuses a call that does not declare A2UI: -32021 on 2026-07-28, -32602 before', () => {
