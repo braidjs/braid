@@ -10,6 +10,11 @@ import {
   parseA2uiMessage,
   parseA2uiStream,
 } from '../a2ui/messages.js';
+import {
+  type McpToolCallParams,
+  a2uiMessagesFromToolResult,
+  a2uiToolCall,
+} from '../a2ui/mcp.js';
 import { A2uiSurfaces } from '../a2ui/surfaces.js';
 import { patchChildren } from './dom.js';
 import {
@@ -36,6 +41,17 @@ import { type ComponentRegistry, drawSafely, renderSurface } from './render.js';
  * `a2uiRendererCapabilities` and, for an action on a surface created with `sendDataModel`,
  * `a2uiRendererDataModel`.
  *
+ * Over MCP, set `callTool` to the MCP client's `tools/call`, and give it tool results with
+ * `pushToolResult()`. What it sends back then goes as calls to the A2UI extension's reserved tools
+ * (`a2ui_action`, `a2ui_error`, `a2ui_call_function`, `a2ui_function_response`) instead of to
+ * `action-url`, each carrying the data models of every `sendDataModel` surface, and what those
+ * calls return is applied. One element talks to one MCP server: a host with several servers, or
+ * several conversations on one, gives each its own element.
+ *
+ * A function a user's gesture calls and the renderer does not have is the agent's to run: it goes
+ * out as `callAgentFunction`, and is settled by the agent's `agentFunctionResponse`. A call that
+ * fails, or is answered without one, is reported as an `error` naming its `functionCallId`.
+ *
  * Attributes: `src`, `action-url`, `catalog-ids` (space-separated; the basic catalog by default),
  * `locale`, `time-zone`.
  */
@@ -60,6 +76,13 @@ export interface A2uiSurfaceElement extends HTMLElement {
     readonly '1.0': { readonly supportedCatalogIds: readonly string[] };
   };
   registry: ComponentRegistry;
+  /**
+   * An MCP client's `tools/call` — `(params) => client.callTool(params)`. Set, what the element
+   * sends goes to the A2UI reserved tools, and their results are applied.
+   */
+  callTool: ((params: McpToolCallParams) => Promise<unknown>) | null;
+  /** Applies a `CallToolResult`'s A2UI; resolves once it is applied. */
+  pushToolResult(result: unknown): Promise<void>;
 }
 
 /** The header `src` is fetched with: the renderer's capabilities, as JSON. */
@@ -86,6 +109,12 @@ export const ERROR_LIMITS = Object.freeze({
  * this a call is refused — and a stream of refused calls is hung up on like any other.
  */
 export const CALL_LIMITS = Object.freeze({ burst: 20, perSecond: 5 });
+
+/**
+ * Functions handed to the agent and not yet answered, at most; and the characters of one call's
+ * arguments. A gesture past either is refused here rather than sent.
+ */
+export const AGENT_CALL_LIMITS = Object.freeze({ pending: 64, chars: 100_000 });
 
 /** A refill-at-a-rate counter: `take()` is false once the burst is spent, until it refills. */
 class Bucket {
@@ -124,6 +153,11 @@ const yieldToPage = (): Promise<void> =>
 /** Where messages come from, and how to stop it: a stream, an action's answer, or `push()`. */
 interface Origin {
   refused: number;
+  /**
+   * What an `a2ui_error` call returned: refusals in it are not reported back, or one error could
+   * answer another for ever.
+   */
+  readonly quiet?: boolean;
   readonly hangUp?: () => void;
   /** True once whatever this came from has been replaced or closed: the rest is not applied. */
   readonly stopped?: () => boolean;
@@ -165,6 +199,10 @@ export function defineA2uiSurface(
     #textScale = 1;
     readonly #errors = new Bucket(ERROR_LIMITS.burst, ERROR_LIMITS.perSecond);
     readonly #calls = new Bucket(CALL_LIMITS.burst, CALL_LIMITS.perSecond);
+    callTool: ((params: McpToolCallParams) => Promise<unknown>) | null = null;
+    /** Functions handed to the agent and not yet answered: call id → surface id. */
+    readonly #agentCalls = new Map<string, string>();
+    #callSeq = 0;
 
     static get observedAttributes() {
       return ['src'];
@@ -200,6 +238,20 @@ export function defineA2uiSurface(
 
     push(messages: string | readonly unknown[]): void {
       this.#push(messages, false);
+    }
+
+    pushToolResult(result: unknown): Promise<void> {
+      return this.#hydrate(result, { refused: 0 });
+    }
+
+    /** A tool result's A2UI, through the queue; resolves once applied. */
+    #hydrate(result: unknown, origin: Origin): Promise<void> {
+      const { messages, errors } = a2uiMessagesFromToolResult(result);
+      for (const error of errors) this.#refuse(error, origin);
+      return this.#enqueue(
+        messages.map((raw) => () => this.#take(raw, origin)),
+        origin,
+      );
     }
 
     /** Resolvers waiting for the element to have nothing left to apply or draw. */
@@ -366,19 +418,20 @@ export function defineA2uiSurface(
 
     #refuse(error: unknown, origin: Origin): void {
       if (!(error instanceof A2uiError)) throw error;
-      this.#send(errorMessage(error));
+      if (!origin.quiet) this.#send(errorMessage(error));
       if (++origin.refused === ERROR_LIMITS.refusedPerStream + 1) {
         origin.hangUp?.();
-        this.#send(
-          errorMessage(
-            new A2uiError(
-              'VALIDATION_FAILED',
-              `more than ${ERROR_LIMITS.refusedPerStream} messages were refused; the renderer stopped reading the rest`,
-              '',
+        if (!origin.quiet)
+          this.#send(
+            errorMessage(
+              new A2uiError(
+                'VALIDATION_FAILED',
+                `more than ${ERROR_LIMITS.refusedPerStream} messages were refused; the renderer stopped reading the rest`,
+                '',
+              ),
             ),
-          ),
-          true,
-        );
+            true,
+          );
       }
     }
 
@@ -442,6 +495,15 @@ export function defineA2uiSurface(
         });
         return;
       }
+      if (messageKind(message) === 'agentFunctionResponse') {
+        // Only an answer to a call this element made settles anything: one it never asked for is
+        // dropped. The agent's own error settles its call too — it knows.
+        const body = (
+          message as Extract<A2uiMessage, { agentFunctionResponse: unknown }>
+        ).agentFunctionResponse;
+        this.#agentCalls.delete(body.functionCallId);
+        return;
+      }
       const applied = this.surfaces.apply(message);
       if (applied.kind === 'deleteSurface' && applied.surfaceId) {
         this.#local.delete(applied.surfaceId);
@@ -477,6 +539,7 @@ export function defineA2uiSurface(
         timeZone: this.getAttribute('time-zone') ?? undefined,
         urlPolicy: options.urlPolicy,
         functions: options.functions,
+        remote: (name, args) => this.#callAgent(surfaceId, name, args),
         openUrl: (url) => {
           if (checkUrl(url, 'link', options.urlPolicy).ok)
             this.ownerDocument.defaultView?.open(
@@ -606,6 +669,104 @@ export function defineA2uiSurface(
       this.dispatchEvent(new CustomEvent('a2ui:render', { bubbles: true }));
     }
 
+    /** A function the renderer lacks, called by a gesture: the agent is asked to run it. */
+    #callAgent(
+      surfaceId: string,
+      name: string,
+      args: Readonly<Record<string, unknown>>,
+    ): void {
+      const refuse = (message: string) =>
+        this.#problem(surfaceId, { code: 'EXPRESSION_ERROR', message });
+      if (this.#agentCalls.size >= AGENT_CALL_LIMITS.pending)
+        return refuse(
+          `"${name}": more than ${AGENT_CALL_LIMITS.pending} functions are waiting on the agent`,
+        );
+      let copy: Record<string, unknown>;
+      try {
+        const text = JSON.stringify(args);
+        if (text.length > AGENT_CALL_LIMITS.chars) throw new RangeError();
+        copy = JSON.parse(text) as Record<string, unknown>;
+      } catch {
+        return refuse(
+          `"${name}": its arguments are larger than ${AGENT_CALL_LIMITS.chars} characters`,
+        );
+      }
+      const functionCallId = `${surfaceId}:${++this.#callSeq}:${Math.random().toString(36).slice(2, 10)}`;
+      this.#agentCalls.set(functionCallId, surfaceId);
+      this.#send({
+        version: '1.0',
+        callAgentFunction: {
+          surfaceId,
+          functionCallId,
+          callFunction: { '@call': name, args: copy },
+        },
+      });
+    }
+
+    /**
+     * After whatever carried a `callAgentFunction` has been answered and the answer applied: a call
+     * still waiting was failed, or answered without its `agentFunctionResponse`.
+     */
+    #settle(
+      message: A2uiRendererMessage,
+      answered: Promise<'answered' | 'failed'>,
+    ): void {
+      if (!('callAgentFunction' in message)) return;
+      const { functionCallId, callFunction } = message.callAgentFunction;
+      void answered.then((outcome) => {
+        if (!this.#agentCalls.delete(functionCallId)) return;
+        this.#send({
+          version: '1.0',
+          error: {
+            code: 'EXECUTION_ERROR',
+            message:
+              outcome === 'failed'
+                ? `the agent could not be asked to run "${callFunction['@call']}"`
+                : `the agent answered without an agentFunctionResponse for "${callFunction['@call']}"`,
+            functionCallId,
+          },
+        });
+      });
+    }
+
+    /** A message to the MCP server, as a call to its reserved tool; what it returns is applied. */
+    #sendTool(
+      callTool: (params: McpToolCallParams) => Promise<unknown>,
+      message: A2uiRendererMessage,
+    ): void {
+      // Every surface that asked for its data model to be sent, with every call: this element's
+      // surfaces are all this server's. Past a size, the call goes without them.
+      let dataModels: Record<string, unknown> = {};
+      for (const id of this.surfaces.ids()) {
+        const surface = this.surfaces.get(id);
+        if (surface?.sendDataModel) dataModels[id] = surface.dataModel;
+      }
+      if (
+        Object.keys(dataModels).length > 0 &&
+        JSON.stringify(dataModels).length > MAX_POST_CHARS
+      )
+        dataModels = {};
+      const params = a2uiToolCall(message, {
+        capabilities: this.capabilities,
+        dataModels,
+      });
+      const quiet = 'error' in message;
+      this.#settle(
+        message,
+        Promise.resolve()
+          .then(() => callTool(params))
+          .then(
+            async (result) => {
+              await this.#hydrate(result, { refused: 0, quiet });
+              return (result as { isError?: unknown } | null)?.isError === true
+                ? 'failed'
+                : 'answered';
+            },
+            () => 'failed' as const,
+          ),
+      );
+    }
+
     /** Sends a message; `false` when the error limiter dropped it. */
     #send(message: A2uiRendererMessage, always = false): boolean {
       if ('error' in message && message.error) {
@@ -626,6 +787,11 @@ export function defineA2uiSurface(
         cancelable: true,
       });
       if (!this.dispatchEvent(event)) return true;
+      const callTool = this.callTool;
+      if (callTool) {
+        this.#sendTool(callTool, message);
+        return true;
+      }
       const url = this.getAttribute('action-url');
       if (!url) return true;
       // The data model of the surface a person acted on, when that surface asked for it to be
@@ -650,18 +816,23 @@ export function defineA2uiSurface(
       // Written out, a data model can be several times its characters (a control character is
       // six); past this the message goes without it.
       if (text.length > MAX_POST_CHARS) text = body(false);
-      void fetch(url, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: text,
-      })
-        .then((response) => (response.ok ? response.text() : ''))
-        .then((text) => {
-          // An agent may answer an action with more messages, in the response.
-          if (text.trim())
-            return this.#feed(text.split(/\r?\n/), { refused: 0 });
+      this.#settle(
+        message,
+        fetch(url, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: text,
         })
-        .catch(() => undefined);
+          .then(async (response) => {
+            if (!response.ok) return 'failed' as const;
+            const text = await response.text();
+            // An agent may answer an action with more messages, in the response.
+            if (text.trim())
+              await this.#feed(text.split(/\r?\n/), { refused: 0 });
+            return 'answered' as const;
+          })
+          .catch(() => 'failed' as const),
+      );
       return true;
     }
 
