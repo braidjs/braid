@@ -1,6 +1,6 @@
 # First-class A2UI and MCP Apps across core, gateway and sdui — plan
 
-Status: approved 2026-12-07 — P1–P2 built (gateway `streaming` and `sandbox`; `@braidlabs/core/mcp-app`), P3 proven (MCP servers through the fragment namespace), P4–P5 to do · Speaks: [A2UI v1.0](https://a2ui.org/specification/v1.0-a2ui/),
+Status: approved 2026-12-07 — P1–P2 built (gateway `streaming` and `sandbox`; `@braidlabs/core/mcp-app`), P3 built (`kind: 'mcp'`), P4–P5 to do · Speaks: [A2UI v1.0](https://a2ui.org/specification/v1.0-a2ui/),
 [MCP Apps 2026-01-26](https://github.com/modelcontextprotocol/ext-apps) (`io.modelcontextprotocol/ui`) · Builds on:
 the untrusted tier in `@braidlabs/core`, `@braidlabs/gateway`, `@braidlabs/sdui` (see `sdui-cms-plan.md`)
 
@@ -56,22 +56,31 @@ App), and **isolation by default** (a sandbox origin served by a stateless gatew
   and the MCP SDKs into a package with no dependencies. Conformance is proven in Chromium against the
   official view SDK (`App`), a dev dependency.
 
-### P3 — MCP servers through the gateway
+### P3 — Gateway MCP proxy (`kind: 'mcp'`)
 
-Streamable HTTP is forwarded with access rules and credential scoping. `Mcp-Session-Id` passes
-through, and nothing is stored. The browser uses the official MCP SDK client against it.
-
-**Built differently from the plan:** there is no `kind: 'mcp'` and no `/__braid/mcp/:id`. An MCP server
-is an ordinary manifest with `streaming: true` behind `/__braid/frag/:id`. The official client and server
-(SDK v2) carry both eras through it unchanged:
+Built. An MCP server is a registry manifest with `kind: 'mcp'`, reached at `/__braid/frag/:id/*`. There
+is no namespace of its own, because the fragment namespace already carries Streamable HTTP. The
+browser uses the official MCP SDK client against it. Both eras pass through:
 
 - **2025-11-25:** sessions, the GET stream, DELETE.
-- **2026-07-28:** stateless, `Mcp-Method`/`Mcp-Name`.
+- **2026-07-28:** stateless, with `Mcp-Method`/`Mcp-Name`.
 
-A second namespace would have duplicated access rules, credential scoping, the breaker and telemetry.
-Proven over real HTTP (`libs/braid-gateway/src/mcp.spec.ts`) and from Chromium (`e2e/mcp-server.e2e.ts`).
-One finding goes into the docs: a server answering a call in plain JSON sends its headers only with
-the result, so behind a gateway it should answer over SSE or have a `timeoutMs` above its slowest tool.
+Access rules and credential scoping apply. `Mcp-Session-Id` passes through, and nothing is stored.
+
+The kind holds the server to less than a fragment, which security review showed it needs: whatever
+an endpoint answers reaches the host's origin.
+
+- It is always streaming.
+- Its responses lose every header that acts on the host's origin, and get a `sandbox` CSP.
+- It has no realm, document route or socket.
+- Its `Origin` is never rewritten.
+
+The same review found that single-flight could join two users' MCP streams under a non-streaming
+manifest. That is fixed for every manifest. Proven over real HTTP (`libs/braid-gateway/src/mcp.spec.ts`,
+`mcp-kind.spec.ts`) and from Chromium (`e2e/mcp-server.e2e.ts`).
+
+One finding went into the docs: a server answering a call in plain JSON sends its headers only with
+the result, so behind a gateway it answers over SSE or gets a `timeoutMs` above its slowest tool.
 
 ### P4 — A2UI over MCP (`@braidlabs/sdui/a2ui`)
 
@@ -95,7 +104,7 @@ A2UI surfaces; contract-versioned `structuredContent`; auto-height for ordinary 
 ## Cut
 
 - An MCP client of our own → the official SDK, through the gateway.
-- An MCP-specific gateway namespace or manifest `kind` → the fragment namespace with `streaming: true` (P3).
+- An MCP-specific gateway namespace → the fragment namespace, under `kind: 'mcp'` (P3).
 - `ext-apps/app-bridge` in core → a small host of our own, tested against the official view SDK.
 - Tool visibility enforced at the gateway → it cannot tell a view's call from the model's; the host does.
 - Legacy MCP-UI resource types (remote-dom, external URL); A2UI v0.8/v0.9.
@@ -117,8 +126,13 @@ A2UI surfaces; contract-versioned `structuredContent`; auto-height for ordinary 
   narrow it yet. An `allowedCspDomains` option on `<mcp-app>` (the spec's `hostCapabilities.sandbox`)
   is a follow-up.
 - **Streams have no idle or concurrency limit.** A `streaming` fragment's body holds a connection
-  until it ends or the client leaves. An idle timeout between chunks and a per-fragment cap are a
-  follow-up for the gateway.
+  until it ends or the client leaves. MCP makes long-lived streams the steady state: one GET per
+  sessioned tab, and `subscriptions/listen` in the 2026-07-28 era. An idle timeout between chunks
+  and per-fragment and per-user caps are a follow-up for the gateway.
+- **Found in P3's security review and left for later, across all fragments:**
+  - a `development` gateway accepts any `Host`, so DNS rebinding reaches it;
+  - a client's `x-forwarded-for`/`forwarded` reach endpoints unchanged;
+  - `Referer` reaches fragments that are not credentialed.
 - A sandbox origin is a second hostname and certificate in production.
 - Long-lived streams through some serverless bindings may not hold, whatever the gateway does.
 - A2UI's MIME type: written `application/a2ui+json`, `application/json+a2ui` accepted on read.

@@ -143,8 +143,10 @@ interface FragmentManifest {
   fallback?: 'placeholder' | 'omit' | 'error-html';
   /** Whether the page stream waits at this fragment's slot ('in-order', default) or streams past it. */
   stream?: 'in-order' | 'out-of-order';
-  /** Responses through /__braid/frag/:id/* may be long-lived (SSE, MCP Streamable HTTP): timeoutMs then bounds only the time to headers. */
+  /** Responses through /__braid/frag/:id/* may be long-lived (SSE, a streamed answer): timeoutMs then bounds only the time to headers. */
   streaming?: boolean;
+  /** 'mcp': an MCP server, streaming and held to less than a fragment (see "MCP servers"). Omitted for a fragment. */
+  kind?: 'mcp';
   /** Let the browser fetch or render this fragment's pierced pages ahead of a click (with the gateway's `speculationRules`). */
   speculate?: 'prefetch' | 'prerender';
   /** Custom Element module entry (for custom-element adapter). */
@@ -215,7 +217,8 @@ What it does not change, and what to plan for:
 
 `timeoutMs` bounds the whole of a forwarded response, body included, so a server-sent event stream
 through `/__braid/frag/:id/*` is cut off when the budget runs out. A fragment whose endpoint streams
-— server-sent events, a JSON-lines answer, an MCP server's Streamable HTTP — says so:
+— server-sent events, a JSON-lines answer — says so (an MCP server is `kind: 'mcp'`, below, which
+implies it):
 
 ```ts
 { id: 'assistant', endpoint: 'https://assistant.internal', streaming: true }
@@ -228,49 +231,70 @@ documents are unaffected and always bounded.
 
 ## MCP servers
 
-An MCP server is a fragment endpoint like any other. Register it with `streaming: true`, and the
-browser's official MCP client (`@modelcontextprotocol/client`) talks to it through the fragment
-namespace:
+An MCP server is registered with `kind: 'mcp'`, and the browser's official MCP client
+(`@modelcontextprotocol/client`) talks to it through the fragment namespace:
 
 ```ts
-// registry
-{ id: 'tools', endpoint: 'https://tools.internal', streaming: true, timeoutMs: 5000 }
+// registry: the endpoint names the server's path, so nothing else on that host is reachable
+{ id: 'tools', endpoint: 'https://tools.internal/mcp', kind: 'mcp', timeoutMs: 5000 }
 
-// browser: the server's own /mcp, reached through the gateway
-const transport = new StreamableHTTPClientTransport(new URL('/__braid/frag/tools/mcp', location.href));
+// browser: /__braid/frag/tools/ reaches the server as /mcp/
+const transport = new StreamableHTTPClientTransport(new URL('/__braid/frag/tools/', location.href));
 await new Client({ name: 'agent', version: '1.0.0' }).connect(transport);
 ```
 
-Both eras of Streamable HTTP pass through unchanged:
+Both eras of Streamable HTTP pass through:
 
-- **2025-11-25:** the `Mcp-Session-Id` the server issues, the standalone GET stream, DELETE, `Last-Event-ID`.
+- **2025-11-25:** the `Mcp-Session-Id` the server issues, the standalone GET stream, DELETE.
 - **2026-07-28:** stateless POSTs with `Mcp-Method`, `Mcp-Name` and `MCP-Protocol-Version`.
 
-The gateway reads no MCP and stores nothing. A session id is opaque to it. A server's 4xx answers reach
-the client as sent, which is what the client's era negotiation reads.
+The gateway reads no MCP and stores nothing. A session id is opaque to it, and a request carrying one
+is never shared with another caller. A server's 4xx answers reach the client as sent, which is what
+the client's era negotiation reads.
 
-- **`timeoutMs` is the time to the response's headers.** A server answering over SSE sends them at
-  once. One answering a call with plain JSON sends them only with the result, so a call slower than
-  `timeoutMs` gets a 504. The SDK's `createMcpHandler` answers in JSON by default (`responseMode:
-  'auto'`) whenever a call sends no notification. Behind a gateway, either set `responseMode: 'sse'`
-  or set `timeoutMs` above your longest tool call.
-- **Credentials.** The browser's cookies and its `Authorization` header are for the shell's origin,
-  and they are removed on the way to the server like any fragment's. Give the server the user's
-  identity with `additionalHeaders`, ideally a function that mints a short-lived token for that server's
-  audience on each request. `forwardCredentials` would also forward the shell's session cookie,
-  so prefer the minted token. A session id is a capability, so the server should check that each
+**An MCP server is held to less than a fragment.** A fragment is your own team's app. An MCP server is
+often someone else's, and whatever it answers arrives on your origin. A `kind: 'mcp'` manifest:
+
+- is `streaming`, so `streaming: false` is a registry error, and so are `pierce` routes;
+- loses every response header that would act on your origin: `set-cookie`, `clear-site-data`,
+  `service-worker-allowed`, `access-control-*`, `strict-transport-security`, `refresh` and `link`.
+  It gains `x-content-type-options: nosniff` and `content-security-policy: sandbox`, so HTML it sends
+  opens as an inert document, never as a page of yours;
+- has no realm stub, document route or socket;
+- gets the browser's `Origin` as sent, even in `development`, where fragments get their endpoint's
+  own. Its `Referer` is never forwarded.
+- is marked `kind: 'mcp'` in discovery, and left out of the App Directory.
+
+The other things to get right:
+
+- **`timeoutMs` is the time to the response's headers.**
+  - A server answering over SSE sends them at once.
+  - One answering a call with plain JSON sends them only with the result, so a call slower than
+    `timeoutMs` gets a 504. The SDK's `createMcpHandler` does that by default (`responseMode:
+    'auto'`) whenever a call sends no notification, so whether a slow call survives depends on
+    whether the client asked for progress. Behind a gateway, set `responseMode: 'sse'`, or set
+    `timeoutMs` above your slowest tool.
+  - A 504 is not a cancellation: the tool may still be running, and a client that retries runs it
+    twice.
+  - With the gateway's `breaker` on, enough 504s open the circuit for that server, for every user.
+- **Credentials.** The browser's cookies and its `Authorization` header are for your origin, and they
+  are removed on the way to the server, as for any fragment. Give the server the user's identity in
+  `authorization`, minted by a function-form `additionalHeaders`: a short-lived token for that
+  server's audience, set on every request. Use `authorization` and not a custom header, because
+  the gateway removes the browser's own value first, while a custom header the function leaves unset
+  (for an anonymous caller, say) arrives as the browser sent it. `forwardCredentials` would also
+  forward your session cookie. A session id is a capability, so the server should check that each
   request's identity is the one that opened the session.
-- **Access rules** apply to every MCP request, streams and DELETE included. A caller `access.fetch`
-  excludes gets a 403, or a 404 when `access.list` hides the server from them too. Either way, nothing
-  reaches the server.
-- **Origin.** The browser's request carries the shell's `Origin`, which the gateway passes on in
-  production. In development it presents the endpoint's own origin instead. A server validating it,
-  as the spec requires, must allow the shell's origin. `x-forwarded-host`
-  names the shell.
+- **Access rules** apply to every MCP request, streams and DELETE included, except in `development`,
+  which skips them for every fragment. A caller that `access.fetch` excludes gets a 403, or a 404 when
+  `access.list` hides the server from them too. Either way, nothing reaches the server.
+- **Origin and Host.** A server validating `Origin`, as the spec requires, must allow your origin.
+  Its `Host` is always its own; `x-forwarded-host` names yours.
 - **Not here yet:**
-  - An OAuth flow run by the browser against the MCP server through the gateway.
+  - An OAuth flow run by the browser against the server through the gateway.
   - An idle timeout or a concurrency cap on streams.
-  - Tool `visibility`, which the gateway cannot enforce because it cannot tell a view's call from the model's. `<mcp-app>` enforces it in the host.
+  - Tool `visibility`. The gateway cannot tell a view's call from the model's, so `<mcp-app>`
+    enforces it in the host.
 
 ## A sandbox origin for MCP Apps (opt-in)
 
