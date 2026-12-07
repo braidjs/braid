@@ -13,3 +13,4 @@ export * from './a2ui/codec.js';
 export * from './a2ui/capabilities.js';
 export * from './a2ui/projector.js';
 export * from './a2ui/prerender.js';
+export * from './a2ui/mcp.js';

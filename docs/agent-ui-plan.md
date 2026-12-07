@@ -82,12 +82,31 @@ manifest. That is fixed for every manifest. Proven over real HTTP (`libs/braid-g
 One finding went into the docs: a server answering a call in plain JSON sends its headers only with
 the result, so behind a gateway it answers over SSE or gets a `timeoutMs` above its slowest tool.
 
-### P4 — A2UI over MCP (`@braidlabs/sdui/a2ui`)
+### P4 — A2UI over MCP (`@braidlabs/sdui/a2ui`) — built
 
 Pure functions: renderer capabilities from MCP `initialize` (`capabilities.a2ui.rendererCapabilities`)
 or `tools/call` `_meta.a2ui`, and a `CallToolResult` per renderer through the projector, with a text
 fallback. `<a2ui-surface>` accepts a tool result and sends actions back as `tools/call`; the web renderer
 sends `callAgentFunction` for functions it lacks.
+
+Built to the A2UI v1.0 MCP extension (`org.a2ui/ui`): capabilities read from 2026-07-28 `_meta` client
+capabilities first, then `_meta.a2ui`, then `initialize`; results carry messages in an `application/a2ui+json`
+`EmbeddedResource` (or `_meta["org.a2ui/ui"].messages`); actions, errors and function calls go to the four
+app-only reserved tools (`a2ui_action`, `a2ui_error`, `a2ui_call_function`, `a2ui_function_response`),
+which `a2uiMessageFromToolCall` decodes and refuses without A2UI capability. Proven in Chromium against
+the official SDKs on both protocol eras. Running it found that the server SDK moves the reserved `_meta`
+keys into `ctx.mcpReq.envelope` (readers take it), and that projection disabled gestures calling
+agent-run functions (`ProjectionOptions.agentFunctions`). Review then found that a partial
+`io.modelcontextprotocol/clientCapabilities` in per-call `_meta` replaced the SDK client's own (A2UI is
+now declared once, with `a2uiClientCapabilities`, when the client is made), and closed the loops and
+leaks: nothing an `a2ui_error` call returns is reported back, only a gesture's own call is delegated and
+rate-limited, pending calls are dropped with their surface or their listener, and only tool-created
+surfaces send their data models, sized before they are copied.
+
+Follow-ups: `a2ui://` templates (`resourceUri`, `resources/read`, TTL cache, live-surface dedup) and
+`resource_link`; `surfaceId` namespacing for one element across servers or conversations; retrying
+`input_required`; a capability for renderers that delegate agent functions, so `agentFunctions` need not
+be the agent's word about its renderers.
 
 ### P5 — `McpApp` in the web renderer
 

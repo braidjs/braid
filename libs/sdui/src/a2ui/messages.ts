@@ -129,6 +129,15 @@ export type A2uiRendererMessage =
   | {
       readonly version: '1.0';
       readonly rendererFunctionResponse: A2uiFunctionResponse;
+    }
+  /** A function the renderer does not have, for the agent to run; answered by `agentFunctionResponse`. */
+  | {
+      readonly version: '1.0';
+      readonly callAgentFunction: {
+        readonly surfaceId: string;
+        readonly functionCallId: string;
+        readonly callFunction: A2uiFunctionCall;
+      };
     };
 
 export type A2uiMessageKind =

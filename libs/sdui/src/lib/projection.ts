@@ -15,6 +15,8 @@ import {
 } from './conditions.js';
 import type { ClientManifest } from './manifest.js';
 import { callsIn } from './dynamic.js';
+// a string constant only: the one action whose call a renderer may hand to the agent
+import { A2UI_CALL_ACTION } from '../a2ui/basic.js';
 import { type CodeSteps, MIGRATION_ALLOWANCE, migrate } from './migrate.js';
 import {
   type Condition,
@@ -174,6 +176,16 @@ export interface ProjectionOptions {
    * through ordinary projection, with no release and no app update.
    */
   readonly unsupported?: readonly string[];
+  /**
+   * Functions the agent runs itself, when a gesture calls them: an A2UI `functionCall` action that
+   * calls one of these is not held to the manifest's functions, because the renderer hands that
+   * call to the agent (`callAgentFunction`) rather than running it. Only that call: what its
+   * arguments compute, an event's context, every other kind of action and every binding in a
+   * component are still the renderer's, and still checked.
+   *
+   * Only for renderers that delegate: one that does not fails the call when it is made.
+   */
+  readonly agentFunctions?: readonly string[];
 }
 
 /**
@@ -256,6 +268,21 @@ export function projectScreen(
     return null;
   };
 
+  /**
+   * An action's props, as far as the renderer evaluates them: an A2UI call action whose call is an
+   * agent function is only that call's arguments.
+   */
+  const agentFunctions = new Set(options.agentFunctions ?? []);
+  const actionValues = (type: string, props: unknown): unknown[] => {
+    if (type !== A2UI_CALL_ACTION || !isRecord(props)) return [props];
+    const call = props['call'];
+    return isRecord(call) &&
+      typeof call['@call'] === 'string' &&
+      agentFunctions.has(call['@call'])
+      ? [call['args']]
+      : [props];
+  };
+
   const isRequired = (
     node: SduiNode,
     definition: ComponentDefinition | undefined = own(
@@ -331,7 +358,9 @@ export function projectScreen(
           return `this app version has no "${candidate.type}" action`;
         if (clientVersion > definition.contract.current)
           return `this app's "${candidate.type}" is v${clientVersion}, newer than the catalog's v${definition.contract.current}`;
-        const missing = unsupportedCall(candidate.props);
+        const missing = unsupportedCall(
+          ...actionValues(candidate.type, candidate.props),
+        );
         if (missing !== null)
           return `this app version has no "${missing}" function, which the "${candidate.type}" action calls`;
         const migrated = migrate(

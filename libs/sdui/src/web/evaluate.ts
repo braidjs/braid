@@ -172,6 +172,16 @@ export interface EvaluatorOptions {
   /** Opens a URL `openUrl` was given, after the policy allowed it. Absent: `openUrl` does nothing. */
   readonly openUrl?: (url: string) => void;
   readonly functions?: Readonly<Record<string, HostFunction>>;
+  /**
+   * A function this renderer does not have, called by a user gesture: handed to the agent
+   * (`callAgentFunction`) instead of failing. Its arguments are evaluated; the call's value is
+   * `null`, since the answer comes later. Only the gesture's own call: a missing function in its
+   * arguments, or in any binding, still fails.
+   */
+  readonly remote?: (
+    name: string,
+    args: Readonly<Record<string, unknown>>,
+  ) => void;
   readonly report: (error: ReportedError) => void;
   /**
    * The budget of the draw in progress. A renderer that draws several surfaces shares one; without
@@ -751,7 +761,16 @@ export function createEvaluator(options: EvaluatorOptions): Evaluator {
           Object.prototype.hasOwnProperty.call(options.functions, name)
             ? options.functions[name]
             : undefined;
-        if (!host) return fail(`"${name}" is not a function this renderer has`);
+        if (!host) {
+          // Only the gesture's own call: one nested in its arguments is a value the renderer must
+          // compute now, and handing each to the agent would let one click send many requests.
+          if (activated && depth === 0 && options.remote) {
+            // a plain object, so a key named "__proto__" stays a key
+            options.remote(name, Object.fromEntries(Object.entries(args)));
+            return null;
+          }
+          return fail(`"${name}" is not a function this renderer has`);
+        }
         return host(args, { activated });
       }
     }
