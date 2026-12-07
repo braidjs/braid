@@ -1,3 +1,42 @@
+## 0.10.0 (2026-12-07)
+
+### 🚀 Features
+
+- **console:** @braidlabs/console/tiles — move, edge resize, keyboard, pop-out; Starport on it ([#90](https://github.com/braidjs/braid/pull/90))
+- **core:** @braidlabs/core/mcp-app — host MCP App views inline on the untrusted tier ([61dd72f](https://github.com/braidjs/braid/commit/61dd72f))
+- **examples:** Starport shows events crossing boundaries, popped-out windows included ([b4cb5f6](https://github.com/braidjs/braid/commit/b4cb5f6))
+- **gateway:** streaming fragments outlive timeoutMs, and stop when the client leaves ([910ec39](https://github.com/braidjs/braid/commit/910ec39))
+- **gateway:** sandbox origin — serve the MCP Apps proxy page, and nothing else, there ([f83b65e](https://github.com/braidjs/braid/commit/f83b65e))
+- **gateway:** kind: 'mcp' — an MCP server held to less than a fragment ([ad6adc8](https://github.com/braidjs/braid/commit/ad6adc8))
+- **sdui:** @braidlabs/sdui core, and the plan for a server-driven UI CMS ([#91](https://github.com/braidjs/braid/pull/91))
+- **sdui:** first-class A2UI v1.0 — projection, prerendered variants, Braided web renderer ([#93](https://github.com/braidjs/braid/pull/93))
+- **sdui:** A2UI over MCP — capabilities, tool results, reserved tools ([996d34f](https://github.com/braidjs/braid/commit/996d34f))
+- **sdui:** <a2ui-surface> over MCP, and callAgentFunction ([72522ff](https://github.com/braidjs/braid/commit/72522ff))
+- **sdui:** structuredContent binds to the surface the tool names, when the result names none ([41765ff](https://github.com/braidjs/braid/commit/41765ff))
+
+### 🩹 Fixes
+
+- **core:** an untrusted realm aborted mid-handshake stops waiting at once ([5b80083](https://github.com/braidjs/braid/commit/5b80083))
+- **core,gateway:** an MCP App's policy can no longer be put behind its own markup ([652ac49](https://github.com/braidjs/braid/commit/652ac49))
+- **core,gateway:** toolInfo only for a tool the view accepts; comment placement ([7da3270](https://github.com/braidjs/braid/commit/7da3270))
+- **deps:** in-range lockfile updates for cross-spawn, dompurify, http-proxy-middleware, terser ([9efdc99](https://github.com/braidjs/braid/commit/9efdc99))
+- **deps:** ws 8.23.1, and override the copy @nestjs/platform-ws pins ([046be34](https://github.com/braidjs/braid/commit/046be34))
+- **deps:** override websocket-driver to 0.8.3 under sockjs ([7769d82](https://github.com/braidjs/braid/commit/7769d82))
+- **examples:** review findings — Traffic lines in the order they happened; hardened state ([3d801a3](https://github.com/braidjs/braid/commit/3d801a3))
+- **gateway:** read fragment markup as the browser does — a spec rewriter that is a real boundary ([#94](https://github.com/braidjs/braid/pull/94))
+- **gateway:** never coalesce an event stream or an MCP session's request ([f24f1d7](https://github.com/braidjs/braid/commit/f24f1d7))
+- **gateway,core:** sandbox origin matched by Host, sockets refused there; view hardening ([f8b544e](https://github.com/braidjs/braid/commit/f8b544e))
+- **sdui:** size limits that hold, and a state check that parses ([#92](https://github.com/braidjs/braid/pull/92))
+- **sdui:** A2UI over MCP — tighter reading, and request meta that keeps the client's own ([3166b12](https://github.com/braidjs/braid/commit/3166b12))
+- **sdui:** <a2ui-surface> over MCP — no error loops, no stuck calls, bounded data models ([988d560](https://github.com/braidjs/braid/commit/988d560))
+- **sdui:** a2uiClientCapabilities keeps the client's own extensions; tool results name their structuredContent surface ([506d6ae](https://github.com/braidjs/braid/commit/506d6ae))
+- **sdui:** quiet surfaces end when a person acts; data models bounded by values, largest left off first ([0dea64c](https://github.com/braidjs/braid/commit/0dea64c))
+
+### ❤️ Thank You
+
+- Jeff @Jefftopia
+- Jeff Smith @Jefftopia
+
 ## 0.9.0 (2026-11-11)
 
 ### 🚀 Features
