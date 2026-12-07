@@ -81,6 +81,9 @@ export function createSingleFlight(): SingleFlight {
   };
 }
 
+/** Headers that mark a request as part of one caller's channel: an MCP session, or a resumed stream. */
+const LIVE_CHANNEL_HEADERS = ['mcp-session-id', 'mcp-protocol-version', 'last-event-id'];
+
 /**
  * The key two requests must agree on before their fetches may be shared.
  *
@@ -122,6 +125,12 @@ export function singleFlightKey(
   // A range request is a slice of a body; sharing one response across different ranges would hand
   // callers bytes they did not ask for.
   if (request.headers.has('range')) return null;
+
+  // A live channel belongs to the caller who opened it, whatever the manifest says: a shared event
+  // stream hands one caller another's events — an MCP session's notifications, its sampling and
+  // elicitation requests — and the session id that tells them apart is in no other header here.
+  if (/\btext\/event-stream\b/i.test(request.headers.get('accept') ?? '')) return null;
+  for (const name of LIVE_CHANNEL_HEADERS) if (request.headers.has(name)) return null;
 
   return [
     request.method,

@@ -149,6 +149,24 @@ export interface FragmentManifest {
    */
   streaming?: boolean;
   /**
+   * What the endpoint is. Omitted, a fragment: an app whose documents and assets compose into the
+   * host's pages, written by a team the host trusts with its origin.
+   *
+   * `'mcp'` is an MCP server, reached by the browser's MCP client through
+   * `/__braid/frag/:id/*` (Streamable HTTP, either era). It is often someone else's, so the gateway
+   * holds it to less than a fragment:
+   *
+   * - it is `streaming`, never shared between callers, and never pierced;
+   * - its responses lose every header that would act on the host's origin — `set-cookie`,
+   *   `clear-site-data`, `service-worker-allowed`, `access-control-*`, `strict-transport-security`,
+   *   `refresh`, `link` — and gain `x-content-type-options: nosniff` and a `sandbox` policy, so HTML
+   *   it sends cannot run as the host;
+   * - it has no realm stub, document route or socket;
+   * - the browser's `Origin` reaches it as sent, even in development, and the page's `Referer` not
+   *   at all.
+   */
+  kind?: 'mcp';
+  /**
    * Let the browser fetch this fragment's pages before the user follows a link to one, when the
    * gateway's `speculationRules` option is on. The pages are this fragment's `pierce` routes.
    *
@@ -382,6 +400,23 @@ export function normalizeManifest(manifest: FragmentManifest): ResolvedFragmentM
       `braid-gateway: manifest "${manifest.id}" declares streaming: ${JSON.stringify(manifest.streaming)} — use true or false`,
     );
   }
+  if (manifest.kind !== undefined && manifest.kind !== 'mcp') {
+    throw new Error(
+      `braid-gateway: manifest "${manifest.id}" declares kind: ${JSON.stringify(manifest.kind)} — use "mcp", or leave it out for a fragment`,
+    );
+  }
+  if (manifest.kind === 'mcp' && manifest.streaming === false) {
+    throw new Error(
+      `braid-gateway: manifest "${manifest.id}" is an MCP server with streaming: false — its streams would be cut at ` +
+        `timeoutMs; leave streaming out, kind: "mcp" implies it`,
+    );
+  }
+  if (manifest.kind === 'mcp' && manifest.pierce?.length) {
+    throw new Error(
+      `braid-gateway: manifest "${manifest.id}" is an MCP server with pierce routes — an MCP server has no pages to ` +
+        `compose; remove pierce`,
+    );
+  }
   if (manifest.redirect !== undefined && manifest.redirect !== 'error' && manifest.redirect !== 'navigate') {
     throw new Error(
       `braid-gateway: manifest "${manifest.id}" declares redirect: "${String(manifest.redirect)}" — ` +
@@ -401,6 +436,7 @@ export function normalizeManifest(manifest: FragmentManifest): ResolvedFragmentM
     timeoutMs: manifest.timeoutMs ?? DEFAULT_TIMEOUT_MS,
     fallback: manifest.fallback ?? 'placeholder',
     bound: manifest.bound ?? true,
+    ...(manifest.kind === 'mcp' ? { streaming: true } : {}),
   };
 }
 

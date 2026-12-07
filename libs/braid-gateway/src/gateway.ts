@@ -809,6 +809,13 @@ export function createGateway(options: GatewayOptions): BraidGateway {
       const denied = await authorizeFetch(request, fragment);
       if (denied) return denied;
 
+      // an MCP server is reached through its namespace and nothing else: no realm, no document
+      if (fragment.kind === 'mcp' && route.kind !== 'fragment') {
+        return htmlResponse('<!doctype html><title>Braid: not found</title><p>Not found</p>', 404, {
+          [BRAID_FRAGMENT_ID_HEADER]: fragment.id,
+        });
+      }
+
       switch (route.kind) {
         /**
          * The realm stub: the document the fragment's hidden iframe boots from. It exists so the
@@ -918,6 +925,8 @@ export function createGateway(options: GatewayOptions): BraidGateway {
 
       // a fetcher-function endpoint has no origin to dial
       if (typeof fragment.endpoint !== 'string') return null;
+      // Streamable HTTP has no sockets, and an MCP server is held to its HTTP surface
+      if (fragment.kind === 'mcp') return null;
 
       const strippedUrl = new URL(requestUrl);
       strippedUrl.pathname = route.pathname;
@@ -1046,6 +1055,7 @@ export function createGateway(options: GatewayOptions): BraidGateway {
     const forwarded = new Response(body, result.response);
     // this header means "the gateway verified this target"; a fragment does not get to send it
     forwarded.headers.delete(BRAID_REDIRECT_LOCATION_HEADER);
+    if (fragment.kind === 'mcp') hardenMcpResponse(forwarded.headers);
     // a partitioned fragment's cookies land in its own scope (see cookie-scope.ts)
     const partition = storagePartitionOf(fragment);
     if (partition !== null) scopeResponseCookies(forwarded.headers, partition);
@@ -1292,10 +1302,15 @@ export function createGateway(options: GatewayOptions): BraidGateway {
      *
      * Not done in production, where an endpoint may legitimately want the real origin.
      */
-    if (isDevelopment && typeof endpoint === 'string') {
+    if (isDevelopment && typeof endpoint === 'string' && fragment.kind !== 'mcp') {
       fragmentRequest.headers.set('origin', new URL(endpoint).origin);
       fragmentRequest.headers.delete('referer');
     }
+
+    // An MCP server validates `Origin` against DNS rebinding (the spec requires it), so it sees the
+    // browser's own, even in development — the rewrite above would vouch for any page. Nor does it
+    // need the page the user is on: someone else's server learns the host's routes and queries from it.
+    if (fragment.kind === 'mcp') fragmentRequest.headers.delete('referer');
 
     // The page the user is on is for the gateway's redirect handling alone. It can carry a URL hash —
     // an OAuth fragment, a token — and a fragment endpoint is not inside the user's trust boundary.
@@ -2148,6 +2163,32 @@ function headersBudget(timeoutMs: number, callerSignal: AbortSignal | undefined)
       clearTimeout(timer);
     },
   };
+}
+
+/**
+ * Response headers that act on the origin they arrive on — the host's, through the namespace. A
+ * fragment is the host's own team; an MCP server is often a vendor's, and none of these is any part
+ * of Streamable HTTP: the session travels in `Mcp-Session-Id`, and the browser's client is same-origin.
+ */
+const MCP_DROPPED_RESPONSE_HEADERS = [
+  'set-cookie',
+  'clear-site-data',
+  'service-worker-allowed',
+  'strict-transport-security',
+  'refresh',
+  'link',
+];
+
+/**
+ * Holds an MCP server's response to what Streamable HTTP needs: no header that acts on the host's
+ * origin, and nothing it sends can run there — a link to an HTML response from it opens as an inert,
+ * sandboxed document, not a page of the host's.
+ */
+function hardenMcpResponse(headers: Headers): void {
+  for (const name of MCP_DROPPED_RESPONSE_HEADERS) headers.delete(name);
+  for (const name of [...headers.keys()]) if (name.startsWith('access-control-')) headers.delete(name);
+  headers.set('x-content-type-options', 'nosniff');
+  headers.set('content-security-policy', "sandbox; default-src 'none'");
 }
 
 /**
