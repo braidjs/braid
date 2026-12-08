@@ -118,7 +118,9 @@ button:disabled { opacity: 0.5; cursor: default; }
   background: var(--ink);
   color: var(--paper);
 }
-.thread .assistant p { margin: 0; }
+.thread .tool p,
+.thread .failed p { margin: 0; }
+.thread .failed p { color: var(--warn); }
 .thread .ui { max-width: none; }
 
 /* Freight's view is Freight's: the app only gives it a frame, and says whose it is. */

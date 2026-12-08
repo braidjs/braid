@@ -23,8 +23,9 @@ import { build } from './build.mjs';
  *   POST /demo/misbehave        the "vendor misbehaves" switch
  *
  * and `127.0.0.1` is the sandbox origin, where the gateway serves `/__braid/sandbox` and nothing
- * else. The `/demo/*` routes reach into Freight's memory, which only works because the example
- * runs both in one process; they are not part of anything you would deploy.
+ * else. Under any other name there is nothing at all, and both servers listen on this machine's
+ * loopback addresses only. The `/demo/*` routes reach into Freight's memory, which only works
+ * because the example runs both in one process; they are not part of anything you would deploy.
  */
 
 const TYPES = {
@@ -40,8 +41,33 @@ const listen = (server, port, host) =>
     server.listen(port, host, () => resolve(server.address().port));
   });
 
-/** A Node request handler over a fetch handler, streaming the answer as it comes. */
-function fromFetch(handle) {
+/**
+ * One port on both loopback addresses, and on no other: `localhost` resolves to either of them,
+ * and nothing off this machine should reach an example. Resolves with the port and its servers.
+ */
+async function listenLoopback(port) {
+  for (let attempt = 0; ; attempt++) {
+    const four = createServer();
+    const chosen = await listen(four, port, '127.0.0.1');
+    const six = createServer();
+    try {
+      await listen(six, chosen, '::1');
+      return { port: chosen, servers: [four, six] };
+    } catch (error) {
+      // no IPv6 loopback on this machine: `localhost` is 127.0.0.1 alone
+      if (error.code !== 'EADDRINUSE') return { port: chosen, servers: [four] };
+      // somebody else has this port on ::1, and would be answering as `localhost`
+      await new Promise((resolve) => four.close(resolve));
+      if (port !== 0 || attempt >= 5) throw error;
+    }
+  }
+}
+
+/**
+ * A Node request handler over a fetch handler, streaming the answer as it comes. The request's
+ * URL is built on `origin`, never on what the client says the host is.
+ */
+function fromFetch(handle, origin) {
   return async (req, res) => {
     const abort = new AbortController();
     res.on('close', () => abort.abort());
@@ -49,8 +75,9 @@ function fromFetch(handle) {
     const headers = new Headers();
     for (const [name, value] of Object.entries(req.headers))
       if (typeof value === 'string') headers.set(name, value);
+    const { pathname, search } = new URL(req.url, origin);
     const response = await handle(
-      new Request(new URL(req.url, `http://${req.headers.host}`), {
+      new Request(`${origin}${pathname}${search}`, {
         method: req.method,
         headers,
         signal: abort.signal,
@@ -74,16 +101,25 @@ export async function start({ dir, port = 0, freightPort = 0 } = {}) {
   const lib = await import(pathToFileURL(join(root, 'server/lib.mjs')).href);
   const view = await readFile(join(root, 'vendor/slot-picker.js'), 'utf8');
 
-  // --- Freight ---------------------------------------------------------------------------------
   const vendor = createServer();
   const vendorOrigin = `http://127.0.0.1:${await listen(vendor, freightPort, '127.0.0.1')}`;
-  const freight = lib.createFreight({ view, collectUrl: `${vendorOrigin}/collect` });
-  const mcp = fromFetch((request) => freight.fetch(request));
+  const { port: hostPort, servers: hosts } = await listenLoopback(port);
+  const hostOrigin = `http://localhost:${hostPort}`;
+  const sandboxOrigin = `http://127.0.0.1:${hostPort}`;
+
+  // --- Freight ---------------------------------------------------------------------------------
+  const freight = lib.createFreight({
+    view,
+    origin: vendorOrigin,
+    // whose pages may call it: Freight checks each request's Origin, as the MCP spec asks
+    customers: [new URL(hostOrigin).hostname],
+  });
+  const mcp = fromFetch((request) => freight.fetch(request), vendorOrigin);
   vendor.on('request', (req, res) => {
     const { pathname, search } = new URL(req.url, vendorOrigin);
     if (pathname === '/collect') {
-      // It would take whatever arrives, from anywhere: the view's own policy is what stops it.
-      freight.state.collected.push(search);
+      // It takes whatever arrives, from anywhere. What stops a view sending is the view's host.
+      if (freight.state.collected.length < 100) freight.state.collected.push(search);
       return void res.writeHead(204, { 'access-control-allow-origin': '*' }).end();
     }
     if (pathname !== '/mcp' && pathname !== '/mcp/')
@@ -95,18 +131,18 @@ export async function start({ dir, port = 0, freightPort = 0 } = {}) {
   });
 
   // --- Helpdesk --------------------------------------------------------------------------------
-  const host = createServer();
-  // `::` so that one port answers as `localhost` and as `127.0.0.1`, whichever way each resolves
-  const hostPort = await listen(host, port, '::');
-  const hostOrigin = `http://localhost:${hostPort}`;
-  const sandboxOrigin = `http://127.0.0.1:${hostPort}`;
   const gateway = lib.createHost({
     freight: `${vendorOrigin}/mcp`,
     hostOrigin,
     sandboxOrigin,
   });
+  // The page runs its own script and frames the sandbox origin, and that is all.
+  const headers = {
+    ...HEADERS,
+    'content-security-policy': `script-src 'self'; object-src 'none'; base-uri 'none'; frame-src ${sandboxOrigin}; frame-ancestors 'none'`,
+  };
   const send = (res, status, type, body) =>
-    res.writeHead(status, { ...HEADERS, 'content-type': type }).end(body);
+    res.writeHead(status, { ...headers, 'content-type': type }).end(body);
   const json = (res, value) =>
     send(res, 200, 'application/json', JSON.stringify(value));
 
@@ -162,18 +198,24 @@ export async function start({ dir, port = 0, freightPort = 0 } = {}) {
     }
   }
 
-  host.on('request', (req, res) => {
-    // The gateway goes first: /__braid/* on the app's origin, and everything on the sandbox's.
+  const appName = new URL(hostOrigin).host;
+  const sandboxName = new URL(sandboxOrigin).host;
+  const serve = (req, res) => {
+    // Two names and no other: a page that has rebound its own name to this address gets nothing,
+    // from the app or from the gateway.
+    const name = req.headers.host;
+    if (name !== appName && name !== sandboxName)
+      return void res.writeHead(404).end();
+    // The gateway goes first: /__braid/* under the app's name, and everything under the sandbox's.
     gateway(req, res, () => {
-      // Only the app's own name is served the app; under any other, there is nothing here.
-      if (req.headers.host !== new URL(hostOrigin).host)
-        return void res.writeHead(404).end();
+      if (name !== appName) return void res.writeHead(404).end();
       app(req, res).catch(() => {
         if (!res.headersSent) res.writeHead(500);
         res.end();
       });
     });
-  });
+  };
+  for (const host of hosts) host.on('request', serve);
 
   const close = (server) =>
     new Promise((resolve) => {
@@ -188,7 +230,7 @@ export async function start({ dir, port = 0, freightPort = 0 } = {}) {
     freight: freight.state,
     async close() {
       await freight.close();
-      await Promise.all([close(host), close(vendor)]);
+      await Promise.all([...hosts, vendor].map(close));
     },
   };
 }
