@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Helpdesk — ticket 2087</title>
+    <link rel="stylesheet" href="/host.css" />
+    <script type="module" src="/main.js"></script>
+  </head>
+  <body>
+    <header class="bar">
+      <strong class="brand">Helpdesk</strong>
+      <span class="crumb">Ticket 2087 · “My desk hasn’t arrived”</span>
+      <span class="who">Signed in as Sam</span>
+    </header>
+
+    <main class="desk">
+      <section class="conversation" aria-labelledby="conversation-title">
+        <h1 id="conversation-title">Conversation</h1>
+        <ol id="thread" class="thread" aria-live="polite"></ol>
+        <form id="composer" class="composer">
+          <button id="ask" type="submit" disabled>Where is order 4471?</button>
+          <span class="hint">The assistant is scripted: it calls the tool a model would.</span>
+        </form>
+      </section>
+
+      <aside class="side">
+        <section class="panel" aria-labelledby="tools-title">
+          <h2 id="tools-title">Freight’s tools</h2>
+          <h3>Offered to the model</h3>
+          <ul id="tools-model" class="tags"></ul>
+          <h3>Kept for the app</h3>
+          <ul id="tools-app" class="tags"></ul>
+        </section>
+
+        <section class="panel" aria-labelledby="wire-title">
+          <h2 id="wire-title">Through the gateway</h2>
+          <ol id="wire" class="lines"></ol>
+        </section>
+
+        <section class="panel" aria-labelledby="boundary-title">
+          <h2 id="boundary-title">Boundary</h2>
+          <label class="switch">
+            <input id="misbehave" type="checkbox" disabled />
+            Freight misbehaves
+          </label>
+          <h3>What Helpdesk and Freight each saw</h3>
+          <ul id="checks" class="lines"></ul>
+          <h3>What Freight’s view tried</h3>
+          <ul id="attempts" class="lines">
+            <li class="quiet">Nothing yet.</li>
+          </ul>
+        </section>
+      </aside>
+    </main>
+  </body>
+</html>
