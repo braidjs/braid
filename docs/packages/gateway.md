@@ -296,6 +296,8 @@ The other things to get right:
   - Tool `visibility`. The gateway cannot tell a view's call from the model's, so `<mcp-app>`
     enforces it in the host.
 
+[`examples/helpdesk`](https://github.com/braidjs/braid/tree/main/examples/helpdesk) puts a vendor's MCP server behind a gateway this way, and shows what does and does not cross.
+
 ## A sandbox origin for MCP Apps (opt-in)
 
 An MCP App view (`@braidlabs/core/mcp-app`) runs inside a sandbox proxy on an origin other than the

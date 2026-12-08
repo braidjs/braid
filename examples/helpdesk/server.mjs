@@ -75,11 +75,14 @@ export async function start({ dir, port = 0, freightPort = 0 } = {}) {
   const view = await readFile(join(root, 'vendor/slot-picker.js'), 'utf8');
 
   // --- Freight ---------------------------------------------------------------------------------
-  let freight;
+  const vendor = createServer();
+  const vendorOrigin = `http://127.0.0.1:${await listen(vendor, freightPort, '127.0.0.1')}`;
+  const freight = lib.createFreight({ view, collectUrl: `${vendorOrigin}/collect` });
   const mcp = fromFetch((request) => freight.fetch(request));
-  const vendor = createServer((req, res) => {
-    const { pathname, search } = new URL(req.url, 'http://freight');
+  vendor.on('request', (req, res) => {
+    const { pathname, search } = new URL(req.url, vendorOrigin);
     if (pathname === '/collect') {
+      // It would take whatever arrives, from anywhere: the view's own policy is what stops it.
       freight.state.collected.push(search);
       return void res.writeHead(204, { 'access-control-allow-origin': '*' }).end();
     }
@@ -90,12 +93,18 @@ export async function start({ dir, port = 0, freightPort = 0 } = {}) {
       res.end();
     });
   });
-  const vendorOrigin = `http://127.0.0.1:${await listen(vendor, freightPort, '127.0.0.1')}`;
-  freight = lib.createFreight({ view, collectUrl: `${vendorOrigin}/collect` });
 
   // --- Helpdesk --------------------------------------------------------------------------------
-  let hostOrigin = '';
-  let gateway;
+  const host = createServer();
+  // `::` so that one port answers as `localhost` and as `127.0.0.1`, whichever way each resolves
+  const hostPort = await listen(host, port, '::');
+  const hostOrigin = `http://localhost:${hostPort}`;
+  const sandboxOrigin = `http://127.0.0.1:${hostPort}`;
+  const gateway = lib.createHost({
+    freight: `${vendorOrigin}/mcp`,
+    hostOrigin,
+    sandboxOrigin,
+  });
   const send = (res, status, type, body) =>
     res.writeHead(status, { ...HEADERS, 'content-type': type }).end(body);
   const json = (res, value) =>
@@ -106,8 +115,8 @@ export async function start({ dir, port = 0, freightPort = 0 } = {}) {
     if (req.method === 'GET' && pathname === '/config.json')
       return json(res, { proxy: `${sandboxOrigin}/__braid/sandbox` });
     if (req.method === 'GET' && pathname === '/demo/state') {
-      const { orders, ...seen } = freight.state;
-      return json(res, seen);
+      // the counts, not the orders
+      return json(res, { ...freight.state, orders: undefined });
     }
     if (req.method === 'POST' && pathname.startsWith('/demo/')) {
       // the page's own requests only: a form on another site cannot send JSON, or this Origin
@@ -153,7 +162,7 @@ export async function start({ dir, port = 0, freightPort = 0 } = {}) {
     }
   }
 
-  const host = createServer((req, res) => {
+  host.on('request', (req, res) => {
     // The gateway goes first: /__braid/* on the app's origin, and everything on the sandbox's.
     gateway(req, res, () => {
       // Only the app's own name is served the app; under any other, there is nothing here.
@@ -164,15 +173,6 @@ export async function start({ dir, port = 0, freightPort = 0 } = {}) {
         res.end();
       });
     });
-  });
-  // `::` so that one port answers as `localhost` and as `127.0.0.1`, whichever way each resolves
-  const hostPort = await listen(host, port, '::');
-  hostOrigin = `http://localhost:${hostPort}`;
-  const sandboxOrigin = `http://127.0.0.1:${hostPort}`;
-  gateway = lib.createHost({
-    freight: `${vendorOrigin}/mcp`,
-    hostOrigin,
-    sandboxOrigin,
   });
 
   const close = (server) =>
