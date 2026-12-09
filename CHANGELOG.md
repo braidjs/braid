@@ -1,3 +1,24 @@
+## 0.11.0 (2026-12-09)
+
+### 🚀 Features
+
+- **core:** mcp-app takes model context and carries an extension's messages ([516da8d](https://github.com/braidjs/braid/commit/516da8d))
+- **examples:** Helpdesk — a vendor's MCP server, its A2UI and its MCP App in one page ([18a774e](https://github.com/braidjs/braid/commit/18a774e))
+- **sdui:** draw A2UI's McpApp, an MCP App inside a surface ([a615552](https://github.com/braidjs/braid/commit/a615552))
+- **sdui:** let an McpApp carry a real app's HTML, and prove it in Chromium ([1c40db3](https://github.com/braidjs/braid/commit/1c40db3))
+
+### 🩹 Fixes
+
+- **core:** bound what mcp-app holds for a view, and drop an unused hook ([fb5f171](https://github.com/braidjs/braid/commit/fb5f171))
+- **e2e,sdui:** give the A2UI view its own global; say what an app gets back ([43fe801](https://github.com/braidjs/braid/commit/43fe801))
+- **examples:** Helpdesk decides what the vendor's view may do ([367ae5c](https://github.com/braidjs/braid/commit/367ae5c))
+- **sdui:** bound what an McpApp can send, reach and cost ([346a00e](https://github.com/braidjs/braid/commit/346a00e))
+- **sdui,core:** send an McpApp's tool input again when it changes ([4a39886](https://github.com/braidjs/braid/commit/4a39886))
+
+### ❤️ Thank You
+
+- Jeff Smith @Jefftopia
+
 ## 0.10.0 (2026-12-07)
 
 ### 🚀 Features
