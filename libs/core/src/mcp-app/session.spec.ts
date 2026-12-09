@@ -144,6 +144,16 @@ describe('McpAppSession', () => {
       'ui/notifications/tool-result',
     ]);
     expect(received[0]!['params']).toEqual({ arguments: { city: 'Lyon' } });
+
+    // arguments that change go again, after what went before
+    session.toolInput({ city: 'Paris' });
+    await settle();
+    expect(received.map((message) => message['method'])).toEqual([
+      'ui/notifications/tool-input',
+      'ui/notifications/tool-result',
+      'ui/notifications/tool-input',
+    ]);
+    expect(received[2]!['params']).toEqual({ arguments: { city: 'Paris' } });
   });
 
   it('ignores initialized from a view that never asked to initialize', async () => {

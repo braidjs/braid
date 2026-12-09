@@ -672,6 +672,7 @@ notifications, the host's and the view's, are refused there. `@braidlabs/sdui/we
 user's preference), locale (the `locale` attribute, the page's `lang`, or the browser's), time zone,
 width, `inline` display mode and the tool — never the user agent, platform or device. Nothing reaches
 the view before it says it is initialized, and the tool's input always arrives before its result.
+Setting `toolInput` again sends the new arguments again.
 
 **Size and teardown.** The view's `size-changed` sets the element's height, up to `maxHeight`.
 `close()` sends `ui/resource-teardown`, waits up to `teardownTimeoutMs` (500 ms) for the view to

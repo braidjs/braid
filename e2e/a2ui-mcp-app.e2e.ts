@@ -34,7 +34,8 @@ beforeAll(async () => {
   browser = await launch();
   const [hostModule, view] = await Promise.all([
     bundleModule('e2e/a2ui-mcp-app-host.runtime.ts'),
-    bundleModule('e2e/a2ui-mcp-app-view.runtime.ts'),
+    // minified: an MCP App is one document, and this one carries the whole SDK
+    bundleModule('e2e/a2ui-mcp-app-view.runtime.ts', { minify: true }),
   ]);
   appHtml = `<!doctype html><html><head><meta charset="utf-8"></head><body><p>seat picker</p><script type="module">${view.replaceAll('</script', '<\\/script')}</script></body></html>`;
 
@@ -356,16 +357,19 @@ describe('A2UI McpApp with the official MCP Apps SDK', () => {
       ),
     ).toBe(-32601);
 
-    // after all that, the app was sent no update it did not need: its own write never came back
+    // after all that, the app was sent no update it did not need: its own write never came back,
+    // as a value or as the tool input made of the bound values; the agent's change went as both
     expect(await updates(app)).toHaveLength(3);
     expect(
-      await app.evaluate(
-        () =>
-          window.probe.seen.filter(
-            (m) => m.method === 'ui/notifications/tool-input',
-          ).length,
+      await app.evaluate(() =>
+        window.probe.seen
+          .filter((m) => m.method === 'ui/notifications/tool-input')
+          .map((m) => m.params.arguments),
       ),
-    ).toBe(1);
+    ).toEqual([
+      { seat: { code: '1A', aisle: false }, party: 2 },
+      { seat: { code: '1A', aisle: false }, party: 3 },
+    ]);
     await page.close();
   });
 });

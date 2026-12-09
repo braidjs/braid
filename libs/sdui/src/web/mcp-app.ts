@@ -251,14 +251,9 @@ function copyOf(value: unknown): { value: unknown } | null {
 /** A change's subpath, as segments; `null` when it is not a pointer this host writes. */
 function segmentsOf(subpath: unknown): string[] | null {
   if (subpath === undefined || subpath === '' || subpath === '/') return [];
-  if (
-    typeof subpath !== 'string' ||
-    !subpath.startsWith('/') ||
-    subpath.length > 1_024
-  )
-    return null;
-  const segments = subpath
-    .slice(1)
+  if (typeof subpath !== 'string' || subpath.length > 1_024) return null;
+  // a key-based path (`aisle`, `seat/aisle`) is the pointer it names
+  const segments = (subpath.startsWith('/') ? subpath.slice(1) : subpath)
     .split('/')
     .map((part) => part.replace(/~1/g, '/').replace(/~0/g, '~'));
   if (segments.length > MCP_APP_LIMITS.subpathSegments) return null;
@@ -300,9 +295,10 @@ function toCallToolResult(value: unknown): unknown {
 }
 
 /**
- * The tool input an app starts with: the `toolInput` location's value; else every bound key but
- * the result and the model context, once any has a value; else, with only a result bound, `{}`.
- * `null` while there is none yet — sent once, it must not go before the data it is made of.
+ * The tool input: the `toolInput` location's value; else every bound key but the result and the
+ * model context, once any has a value; else, with only a result bound, `{}`. `null` while there is
+ * none yet: it must not go before the data it is made of. Sent again whenever it changes, as the
+ * reference renderer does.
  */
 function toolInputOf(
   data: Record<string, unknown>,
@@ -363,7 +359,8 @@ export function defineMcpAppBridge(
     readonly #seen = new Map<string, string>();
     /** Each key's value as it stands, the app's writes included before the next draw shows them. */
     readonly #values = new Map<string, unknown>();
-    #inputSent = false;
+    /** The tool input as last sent, as JSON: sent again when what it is made of changes. */
+    #input = '';
     readonly #actions = new Bucket(
       MCP_APP_LIMITS.actions.burst,
       MCP_APP_LIMITS.actions.perSecond,
@@ -430,7 +427,7 @@ export function defineMcpAppBridge(
       this.#ended = false;
       this.#seen.clear();
       this.#values.clear();
-      this.#inputSent = false;
+      this.#input = '';
       const tag = options.element ?? 'mcp-app';
       const app = document.createElement(tag) as McpAppHost;
       if (typeof app.notify !== 'function') {
@@ -527,12 +524,11 @@ export function defineMcpAppBridge(
         app.notify(DATA_MODEL_UPDATE, { key, value });
         if (key === 'toolResult') app.toolResult = toCallToolResult(value);
       }
-      if (!this.#inputSent) {
-        const input = toolInputOf(data);
-        if (input) {
-          this.#inputSent = true;
-          app.toolInput = input;
-        }
+      const input = toolInputOf(data);
+      const json = input && JSON.stringify(input);
+      if (input && json !== this.#input) {
+        this.#input = json!;
+        app.toolInput = input;
       }
     }
 
@@ -546,8 +542,10 @@ export function defineMcpAppBridge(
       if (!copy) return;
       const next = withAt(this.#values.get(key), segments, copy.value);
       this.#values.set(key, next);
-      // the app knows: the draw this write causes does not send it back
+      // the app knows: the draw this write causes does not send it back, as a value or as input
       this.#seen.set(key, JSON.stringify(next) ?? 'undefined');
+      const input = toolInputOf(Object.fromEntries(this.#values));
+      if (input && this.#input) this.#input = JSON.stringify(input);
       this.dispatchEvent(
         new CustomEvent<Change>(CHANGE_EVENT, {
           detail: { key, segments, value: copy.value },

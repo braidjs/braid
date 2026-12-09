@@ -324,7 +324,13 @@ describe('McpApp', () => {
     // redraws patch the bridge, never the app inside it
     expect(app.isConnected).toBe(true);
     expect(fake()).toBe(app);
-    expect(app.inputs).toHaveLength(1);
+    // the input is made of the bound keys: it went again as the agent changed them, not for the
+    // app's own write
+    expect(app.inputs).toEqual([
+      { seat: '1A', party: 2 },
+      { seat: '1A', party: 3 },
+      { seat: { code: '2B', aisle: false }, party: 3 },
+    ]);
   });
 
   it('sends nothing before the app is initialized, and then only what stands', async () => {
@@ -383,6 +389,16 @@ describe('McpApp', () => {
     expect(({} as Record<string, unknown>)['polluted']).toBeUndefined();
   });
 
+  it('takes a key-based subpath as the pointer it names', async () => {
+    const { fake, surface } = await surfaceWith(
+      { htmlContent: '<p/>', data: { paths: { seat: '/seat' } } },
+      { seat: { code: '1A', aisle: false } },
+    );
+    fake()!.change({ key: 'seat', subpath: 'aisle', value: true });
+    await push(surface, []);
+    expect(read(surface, '/seat')).toEqual({ code: '1A', aisle: true });
+  });
+
   it('keeps a write under its bound location, whatever the path’s text', async () => {
     const { fake, surface } = await surfaceWith(
       { htmlContent: '<p/>', data: { paths: { v: '/pub/' } } },
@@ -422,6 +438,11 @@ describe('McpApp', () => {
 
     await push(surface, [model({ content: [] }, '/result')]);
     expect(app.results.at(-1)).toEqual({ content: [] });
+
+    // a changed input goes again, as the reference renderer sends it; an unchanged one does not
+    await push(surface, [model({ city: 'Paris' }, '/input')]);
+    await push(surface, [model({ city: 'Paris' }, '/input')]);
+    expect(app.inputs).toEqual([{ city: 'Lyon' }, { city: 'Paris' }]);
 
     app.handler.updateModelContext({ structuredContent: { picked: 'Tue' } });
     await push(surface, []);

@@ -183,9 +183,15 @@ export class McpAppSession {
     return this.#initialized;
   }
 
-  /** The complete arguments the tool was called with. Sent once, before any result. */
+  /**
+   * The complete arguments the tool was called with, always before any result. A host whose
+   * arguments change — an A2UI surface's bound input — sends them again.
+   */
   toolInput(args: Record<string, unknown> | undefined): void {
-    if (this.#toolInputSent) return;
+    if (this.#toolInputSent) {
+      this.#notify('ui/notifications/tool-input', { arguments: args ?? {} });
+      return;
+    }
     this.#toolInputSent = true;
     this.#notify('ui/notifications/tool-input', { arguments: args ?? {} });
     if (this.#hasPendingResult) {
