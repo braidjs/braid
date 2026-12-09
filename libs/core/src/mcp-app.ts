@@ -5,8 +5,7 @@
 export { McpAppElement, defineMcpAppElement, type McpAppResource } from './mcp-app/element.js';
 export {
   McpAppSession,
-  McpAppRefusal,
-  MCP_APP_INVALID_PARAMS,
+  MCP_APP_MAX_QUEUED,
   MCP_APPS_PROTOCOL_VERSION,
   isExtensionNotification,
   visibleToApp,

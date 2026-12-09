@@ -1,9 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mcpAppFeatures, mcpAppPolicy } from './policy.js';
 import {
-  MCP_APP_INVALID_PARAMS,
   MCP_APP_MAX_IN_FLIGHT,
-  McpAppRefusal,
+  MCP_APP_MAX_QUEUED,
   McpAppSession,
   type McpAppHandler,
   type McpAppSessionInit,
@@ -255,30 +254,16 @@ describe('McpAppSession', () => {
     expect((refused['error'] as { code: number }).code).toBe(-32601);
   });
 
-  it('hands an extension’s methods to the handler, passing its refusals to the view in its words', async () => {
+  it('hands an extension’s notifications to the handler, and refuses requests it does not implement', async () => {
     const notification = vi.fn();
-    const request = vi.fn((method: string, params: unknown) => {
-      if ((params as { call?: string }).call === 'no') throw new McpAppRefusal(MCP_APP_INVALID_PARAMS, 'Function "no" is not allowed');
-      if ((params as { call?: string }).call === 'boom') throw new Error('secret internal host detail');
-      return { value: `${method} ok` };
-    });
-    const view = make({}, { extension: { request, notification } });
+    const view = make({}, { extension: { notification } });
     await view.initialize();
     view.notify('ui/notifications/data-model-change', { key: 'score', value: 4 });
-    // a protocol notification the session reads itself is never an extension's
+    // a protocol notification the session reads itself is never an extension’s
     view.notify('ui/notifications/size-changed', { height: 10 });
     await view.settle();
     expect(notification.mock.calls).toEqual([['ui/notifications/data-model-change', { key: 'score', value: 4 }]]);
-    expect((await view.request('ui/requests/function-call', { call: 'yes' }))['result']).toEqual({ value: 'ui/requests/function-call ok' });
-    expect((await view.request('ui/requests/function-call', { call: 'no' }))['error']).toEqual({
-      code: -32602,
-      message: 'Function "no" is not allowed',
-    });
-    const masked = (await view.request('ui/requests/function-call', { call: 'boom' }))['error'] as { message: string };
-    expect(masked.message).not.toContain('secret');
-    // only `ui/` methods are an extension's
-    expect(((await view.request('other/method', {}))['error'] as { code: number }).code).toBe(-32601);
-    expect(request).toHaveBeenCalledTimes(3);
+    expect(((await view.request('ui/requests/function-call', { call: 'x' }))['error'] as { code: number }).code).toBe(-32601);
   });
 
   it('sends an extension’s notifications in order once the view is initialized, and refuses the protocol’s own', async () => {
@@ -286,6 +271,9 @@ describe('McpAppSession', () => {
     view.session.notify('ui/notifications/data-model-update', { key: 'a', value: 1 });
     expect(() => view.session.notify('ui/notifications/tool-result', {})).toThrow(/not an extension notification/);
     expect(() => view.session.notify('notifications/message', {})).toThrow(/not an extension notification/);
+    // the view’s own notifications are not the host’s to send
+    expect(() => view.session.notify('ui/notifications/size-changed', {})).toThrow(/not an extension notification/);
+    expect(() => view.session.notify('ui/notifications/initialized', {})).toThrow(/not an extension notification/);
     await view.settle();
     expect(view.received).toEqual([]);
     await view.initialize();
@@ -295,6 +283,12 @@ describe('McpAppSession', () => {
       { key: 'a', value: 1 },
       { key: 'a', value: 2 },
     ]);
+  });
+
+  it('holds a bounded number of extension notifications for a view that never initializes', () => {
+    const view = make();
+    for (let i = 0; i < MCP_APP_MAX_QUEUED; i++) view.session.notify('ui/notifications/data-model-update', { i });
+    expect(() => view.session.notify('ui/notifications/data-model-update', {})).toThrow(/waiting for the view/);
   });
 
   it('answers methods it does not support with method-not-found', async () => {

@@ -20,9 +20,9 @@
  * Nothing reaches the view before it says it is initialized, and the tool's input always reaches it
  * before the tool's result.
  *
- * A method outside that table — an extension's, such as A2UI's `ui/notifications/data-model-change`
- * — goes to the handler's `extension` hooks when it has them, and is refused when it does not. A
- * host sends an extension's notifications with `notify()`.
+ * A notification outside that table — an extension's, such as A2UI's
+ * `ui/notifications/data-model-change` — goes to the handler's `extension.notification` when it has
+ * one, and is dropped when it does not. A host sends an extension's notifications with `notify()`.
  */
 
 /** The protocol version this host speaks. */
@@ -53,12 +53,11 @@ export interface McpAppHandler {
    */
   updateModelContext?(params: { content?: readonly unknown[]; structuredContent?: Record<string, unknown> }): void | Promise<void>;
   /**
-   * Methods this host does not implement itself: an extension's, such as A2UI's. `request` answers a
-   * request (throw `McpAppRefusal` to refuse it in words the view may see); `notification` takes a
-   * notification. Absent, requests are refused as "method not found" and notifications dropped.
+   * Notifications under `ui/` this host does not read itself: an extension's, such as A2UI's
+   * `ui/notifications/data-model-change`. Without it they are dropped. A request this host does not
+   * implement is refused as "method not found" either way.
    */
   extension?: {
-    request?(method: string, params: unknown): unknown;
     notification?(method: string, params: unknown): void;
   };
 }
@@ -114,10 +113,12 @@ const TOO_MANY_REQUESTS = -32000;
 export const MCP_APP_MAX_IN_FLIGHT = 16;
 
 /**
- * A refusal worded for the view. Anything else a handler throws reaches the view as "the host could
- * not complete" it, because a host's own errors can name internal URLs and systems.
+ * Extension notifications held for a view that has not said it is initialized. Past this `notify()`
+ * throws: a view that never initializes cannot make the host keep everything it would have sent.
  */
-export class McpAppRefusal extends Error {
+export const MCP_APP_MAX_QUEUED = 256;
+
+class RpcError extends Error {
   constructor(
     readonly code: number,
     message: string,
@@ -125,9 +126,6 @@ export class McpAppRefusal extends Error {
     super(message);
   }
 }
-const RpcError = McpAppRefusal;
-/** JSON-RPC's code for invalid parameters, for an `McpAppRefusal`. */
-export const MCP_APP_INVALID_PARAMS = -32602;
 
 /** Notifications a host sends through this session's own methods, never through `notify()`. */
 const RESERVED_NOTIFICATIONS = new Set([
@@ -138,6 +136,12 @@ const RESERVED_NOTIFICATIONS = new Set([
   'ui/notifications/host-context-changed',
   'ui/notifications/sandbox-resource-ready',
   'ui/resource-teardown',
+  // the view's own, to the host
+  'ui/notifications/initialized',
+  'ui/notifications/size-changed',
+  'ui/notifications/request-teardown',
+  'ui/notifications/sandbox-proxy-ready',
+  'ui/notifications/sandbox-navigated',
 ]);
 
 /** Whether a host may send `method` with `notify()`: an extension's, under `ui/`. */
@@ -163,6 +167,7 @@ export class McpAppSession {
   #closed = false;
   #inFlight = 0;
   #queue: JsonRpcMessage[] = [];
+  #queuedExtension = 0;
   #toolInputSent = false;
   #pendingResult: unknown;
   #hasPendingResult = false;
@@ -211,6 +216,11 @@ export class McpAppSession {
   notify(method: string, params: unknown): void {
     if (!isExtensionNotification(method))
       throw new Error(`"${method}" is not an extension notification`);
+    if (!this.#initialized && !this.#closed) {
+      if (this.#queuedExtension >= MCP_APP_MAX_QUEUED)
+        throw new Error(`more than ${MCP_APP_MAX_QUEUED} notifications are waiting for the view to initialize`);
+      this.#queuedExtension += 1;
+    }
     this.#notify(method, params);
   }
 
@@ -348,11 +358,8 @@ export class McpAppSession {
         return { mode: 'inline' };
       case 'ui/update-model-context':
         return this.#updateModelContext(params);
-      default: {
-        const extension = this.#init.handler.extension?.request;
-        if (extension && method.startsWith('ui/')) return extension(method, params);
+      default:
         throw new RpcError(METHOD_NOT_FOUND, `this host does not support "${method}"`);
-      }
     }
   }
 

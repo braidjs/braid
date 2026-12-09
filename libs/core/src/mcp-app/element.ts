@@ -1,7 +1,7 @@
 import { BraidError } from '../errors.js';
 import { createSandboxRealm, type SandboxRealm } from '../realm/sandbox-realm.js';
 import { mcpAppFeatures, mcpAppPolicy, type McpAppResourceCsp, type McpAppResourcePermissions } from './policy.js';
-import { McpAppSession, isExtensionNotification, type McpAppHandler, type McpAppHostContext, type McpAppTool } from './session.js';
+import { MCP_APP_MAX_QUEUED, McpAppSession, isExtensionNotification, type McpAppHandler, type McpAppHostContext, type McpAppTool } from './session.js';
 
 /** An MCP App resource, as `resources/read` returns its contents. */
 export interface McpAppResource {
@@ -65,6 +65,8 @@ export class McpAppElement extends HTMLElement {
   #toolInput: { value: Record<string, unknown> | undefined } | null = null;
   #toolResult: { value: unknown } | null = null;
   #notifications: { method: string; params: unknown }[] = [];
+  /** Removed, or failed: nothing more goes to the view until it is connected again. */
+  #disposed = false;
   #closing = false;
 
   set toolInput(value: Record<string, unknown> | undefined) {
@@ -86,6 +88,9 @@ export class McpAppElement extends HTMLElement {
     if (this.#session) return this.#session.notify(method, params);
     // checked now, not when the view connects, so a mistake throws where it was made
     if (!isExtensionNotification(method)) throw new Error(`"${method}" is not an extension notification`);
+    if (this.#disposed) return; // there is no view to hear it
+    if (this.#notifications.length >= MCP_APP_MAX_QUEUED)
+      throw new Error(`more than ${MCP_APP_MAX_QUEUED} notifications are waiting for the view to initialize`);
     this.#notifications.push({ method, params });
   }
 
@@ -121,6 +126,7 @@ export class McpAppElement extends HTMLElement {
     const name = resource?.uri ?? 'mcp-app';
     const abort = new AbortController();
     this.#abort = abort;
+    this.#disposed = false;
     this.#closing = false;
 
     try {
@@ -206,6 +212,8 @@ export class McpAppElement extends HTMLElement {
     if (!this.#abort) return;
     this.#abort.abort();
     this.#abort = null;
+    this.#disposed = true;
+    this.#notifications = [];
     this.#resize?.disconnect();
     this.#resize = null;
     this.#session?.close();
