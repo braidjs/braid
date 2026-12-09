@@ -138,7 +138,12 @@ export function mcpAppComponent(bridge: string): ComponentRenderer {
     const data: Record<string, unknown> = {};
     for (const [key, path] of paths) data[key] = context.at(path).value;
     const config: McpAppConfig = {
-      html: decodeHtml(context.text('htmlContent')),
+      // a literal is read as sent: it is a document for the sandbox, not text for this page's budget
+      html: decodeHtml(
+        typeof context.raw('htmlContent') === 'string'
+          ? (context.raw('htmlContent') as string)
+          : context.text('htmlContent'),
+      ),
       allowedTools,
       ...(isRecord(csp) ? { csp } : {}),
       ...(isRecord(permissions) ? { permissions } : {}),
