@@ -81,4 +81,4 @@ export {
   BRAID_SHELL_STYLES,
 } from './rewriter/transforms.js';
 export { cspNonceOf, withNonce } from './rewriter/transforms.js';
-export type { PierceOptions, PierceTarget } from './rewriter/transforms.js';
+export type { CspNonces, PierceOptions, PierceTarget } from './rewriter/transforms.js';

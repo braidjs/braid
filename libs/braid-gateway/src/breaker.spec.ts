@@ -170,33 +170,96 @@ describe('gateway breaker', () => {
 });
 
 describe('cspNonceOf', () => {
-  const headers = (policy: string) => new Headers({ 'content-security-policy': policy });
+  const headers = (...policies: string[]) =>
+    new Headers(policies.map((policy): [string, string] => ['content-security-policy', policy]));
 
-  it('reads a nonce from script-src', () => {
-    expect(cspNonceOf(headers("default-src 'self'; script-src 'nonce-abc123'"))).toBe('abc123');
+  it('reads a nonce from script-src, leaving style to its own directive', () => {
+    expect(cspNonceOf(headers("default-src 'self'; script-src 'nonce-abc123'"))).toEqual({ script: 'abc123', style: null });
   });
 
-  it('reads a nonce from style-src and from default-src', () => {
-    expect(cspNonceOf(headers("style-src 'nonce-styleNonce='"))).toBe('styleNonce=');
-    expect(cspNonceOf(headers("default-src 'nonce-fallback1'"))).toBe('fallback1');
+  it('reads a nonce from style-src, keeping base64 padding', () => {
+    expect(cspNonceOf(headers("style-src 'nonce-styleNonce='"))).toEqual({ script: null, style: 'styleNonce=' });
+  });
+
+  it('falls back to default-src for both types', () => {
+    expect(cspNonceOf(headers("default-src 'nonce-fallback1'"))).toEqual({ script: 'fallback1', style: 'fallback1' });
+  });
+
+  it('returns a different nonce per type when the policy names different ones', () => {
+    expect(cspNonceOf(headers("script-src 'nonce-scr1pt'; style-src 'nonce-sty1e'"))).toEqual({
+      script: 'scr1pt',
+      style: 'sty1e',
+    });
+    // the specific directive shadows default-src entirely, nonce or not
+    expect(cspNonceOf(headers("default-src 'nonce-d3f'; style-src 'self'"))).toEqual({ script: 'd3f', style: null });
+  });
+
+  it('prefers the -elem directives, and ignores the -attr ones', () => {
+    expect(
+      cspNonceOf(headers("script-src 'nonce-a'; script-src-elem 'nonce-b'; style-src 'nonce-c'; style-src-elem 'nonce-d'")),
+    ).toEqual({ script: 'b', style: 'd' });
+    // an -elem directive without a nonce wins over a nonce'd script-src
+    expect(cspNonceOf(headers("script-src 'nonce-a'; script-src-elem 'self'"))).toEqual({ script: null, style: null });
+    // -attr governs inline handlers and style attributes, never elements
+    expect(cspNonceOf(headers("script-src-attr 'nonce-a'; style-src-attr 'nonce-b'"))).toEqual({ script: null, style: null });
+  });
+
+  // Several `Content-Security-Policy` headers reach us joined as `a, b`. A directive at the start
+  // of the second policy follows a comma, not a semicolon, and used to be missed.
+  it('reads every policy when several headers are sent', () => {
+    expect(cspNonceOf(headers("default-src 'self'", "script-src 'nonce-second'"))).toEqual({ script: 'second', style: null });
+    expect(cspNonceOf(headers("frame-ancestors 'none'", "style-src 'nonce-s'", "script-src 'nonce-t'"))).toEqual({
+      script: 't',
+      style: 's',
+    });
+    // one header carrying a comma-separated policy list is the same thing
+    expect(cspNonceOf(headers("img-src *, script-src 'nonce-joined'"))).toEqual({ script: 'joined', style: null });
+  });
+
+  // Every enforced policy must allow the tag, and a tag carries one nonce attribute.
+  it('picks a nonce every nonce-naming policy accepts', () => {
+    expect(cspNonceOf(headers("script-src 'nonce-a' 'nonce-b'", "script-src 'nonce-b'"))).toEqual({ script: 'b', style: null });
+    expect(cspNonceOf(headers("default-src 'nonce-same'", "script-src 'nonce-same' 'strict-dynamic'"))).toEqual({
+      script: 'same',
+      style: 'same',
+    });
+  });
+
+  it("falls back to the first policy's nonce when the policies cannot all be satisfied", () => {
+    expect(cspNonceOf(headers("script-src 'nonce-first'", "script-src 'nonce-other'"))).toEqual({ script: 'first', style: null });
+  });
+
+  it('follows the CSP parsing rules for names, duplicates and malformed nonces', () => {
+    expect(cspNonceOf(headers("Script-Src 'NONCE-MiXeD'"))).toEqual({ script: 'MiXeD', style: null });
+    // a repeated directive is ignored; the first one is the one the browser enforces
+    expect(cspNonceOf(headers("script-src 'nonce-one'; script-src 'nonce-two'"))).toEqual({ script: 'one', style: null });
+    expect(cspNonceOf(headers("script-src 'nonce-' 'nonce-a!b' nonce-bare"))).toEqual({ script: null, style: null });
   });
 
   // Minting one would be worse than useless: a nonce the shell's policy does not list is not
   // trusted, so the right answer is to stamp nothing.
-  it('returns null when there is no policy or no nonce in it', () => {
-    expect(cspNonceOf(new Headers())).toBeNull();
-    expect(cspNonceOf(headers("script-src 'self' 'unsafe-inline'"))).toBeNull();
+  it('returns no nonces when there is no policy or no nonce in it', () => {
+    expect(cspNonceOf(new Headers())).toEqual({ script: null, style: null });
+    expect(cspNonceOf(headers(''))).toEqual({ script: null, style: null });
+    expect(cspNonceOf(headers("script-src 'self' 'unsafe-inline'"))).toEqual({ script: null, style: null });
   });
 });
 
 describe('withNonce', () => {
-  it('stamps script and style tags', () => {
-    expect(withNonce('<style>a{}</style><script src="/x.js" defer></script>', 'n1')).toBe(
-      '<style nonce="n1">a{}</style><script nonce="n1" src="/x.js" defer></script>',
+  it('stamps each tag with the nonce for its own type', () => {
+    expect(withNonce('<style>a{}</style><script src="/x.js" defer></script>', { script: 'sc', style: 'st' })).toBe(
+      '<style nonce="st">a{}</style><script nonce="sc" src="/x.js" defer></script>',
     );
   });
 
-  it('is a no-op without a nonce', () => {
+  it('leaves a tag alone when its type has no nonce', () => {
+    expect(withNonce('<style>a{}</style><script src="/x.js"></script>', { script: 'sc', style: null })).toBe(
+      '<style>a{}</style><script nonce="sc" src="/x.js"></script>',
+    );
+  });
+
+  it('is a no-op without nonces', () => {
+    expect(withNonce('<style>a{}</style>', { script: null, style: null })).toBe('<style>a{}</style>');
     expect(withNonce('<style>a{}</style>', null)).toBe('<style>a{}</style>');
   });
 });
@@ -214,7 +277,7 @@ describe('gateway CSP', () => {
       new Request('https://shell.test/billing/x', { headers: { 'sec-fetch-dest': 'document' } }),
       async () =>
         new Response('<!doctype html><html><head></head><body><fragment-slot name="billing"></fragment-slot></body></html>', {
-          headers: { 'content-type': 'text/html', 'content-security-policy': "script-src 'nonce-r4nd0m'" },
+          headers: { 'content-type': 'text/html', 'content-security-policy': "default-src 'nonce-r4nd0m'" },
         }),
     );
 
@@ -223,6 +286,31 @@ describe('gateway CSP', () => {
 
     expect(body).toContain('<style nonce="r4nd0m">');
     expect(body).toContain('<script nonce="r4nd0m"');
+  });
+
+  it('stamps each injected tag with its own nonce across several policies', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response('<p>ok</p>', { headers: { 'content-type': 'text/html' } }),
+    );
+
+    const gateway = createGateway({ registry, telemetry: { on: () => undefined, webVitals: true } });
+    const page = await gateway.handle(
+      new Request('https://shell.test/billing/x', { headers: { 'sec-fetch-dest': 'document' } }),
+      async () =>
+        new Response('<!doctype html><html><head></head><body><fragment-slot name="billing"></fragment-slot></body></html>', {
+          headers: [
+            ['content-type', 'text/html'],
+            ['content-security-policy', "style-src 'nonce-styl3'"],
+            ['content-security-policy', "script-src 'nonce-scr1pt'"],
+          ],
+        }),
+    );
+
+    const body = await page!.text();
+    fetchMock.mockRestore();
+
+    expect(body).toContain('<style nonce="styl3">');
+    expect(body).toContain('<script nonce="scr1pt"');
   });
 
   it('injects unstamped markup when the shell sends no policy', async () => {

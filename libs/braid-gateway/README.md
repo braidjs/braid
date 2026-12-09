@@ -554,6 +554,9 @@ it.
 
 So the gateway reads the nonce from the shell's *own* `Content-Security-Policy` response header and
 stamps what it injects. Nothing to configure — it works if your shell already sends a nonce.
+`<script>` and `<style>` each get their own nonce, found the way the browser finds the governing
+directive (`*-src-elem`, then `*-src`, then `default-src`), and several CSP headers are read as
+several policies; see `cspNonceOf` for what happens when those policies name different nonces.
 
 It never mints one. A nonce the shell's policy does not list is not trusted, and a nonce reused
 across responses is not a nonce. A shell with no policy, or one using hashes or `'unsafe-inline'`,
