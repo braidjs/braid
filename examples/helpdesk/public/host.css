@@ -1,0 +1,156 @@
+/* Helpdesk's own design. Nothing here knows about A2UI: the agent's surface is drawn into the
+   page's light DOM, so these rules — the button's above all — are what it looks like. */
+
+:root {
+  --paper: #f4f1ea;
+  --panel: #fffdf8;
+  --ink: #1c2530;
+  --muted: #5d6875;
+  --line: #d9d3c5;
+  --accent: #0f5c5c;
+  --accent-ink: #f4fbfa;
+  --warn: #8a3b12;
+  --mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  /* what the renderer's starting styles read */
+  --a2ui-border: var(--line);
+  --a2ui-radius: 14px;
+  --a2ui-gap: 0.55rem;
+  color-scheme: light;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font: 16px/1.5 'Avenir Next', Avenir, 'Segoe UI', system-ui, sans-serif;
+}
+
+h1, h2, h3 { margin: 0; font-weight: 600; }
+h1 { font-size: 1.05rem; }
+h2 { font-size: 0.95rem; }
+h3 {
+  margin-top: 0.9rem;
+  font: 600 0.68rem/1.2 var(--mono);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+/* Every button in the app, the agent's included. */
+button {
+  font: inherit;
+  font-weight: 600;
+  padding: 0.45rem 1.05rem;
+  border-radius: 999px;
+  border: 1.5px solid var(--accent);
+  background: var(--panel);
+  color: var(--accent);
+  cursor: pointer;
+}
+button[type='submit'],
+button[data-variant='primary'] {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+button:hover:not(:disabled) { filter: brightness(1.08); }
+button:focus-visible { outline: 3px solid color-mix(in srgb, var(--accent) 45%, transparent); outline-offset: 2px; }
+button:disabled { opacity: 0.5; cursor: default; }
+
+.bar {
+  display: flex;
+  align-items: baseline;
+  gap: 1rem;
+  padding: 0.8rem 1.5rem;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+}
+.brand { font-size: 1.1rem; letter-spacing: 0.01em; }
+.crumb { color: var(--muted); }
+.who { margin-left: auto; color: var(--muted); font-size: 0.9rem; }
+
+.desk {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(18rem, 1fr);
+  gap: 1.5rem;
+  max-width: 76rem;
+  margin: 0 auto;
+  padding: 1.5rem;
+  align-items: start;
+}
+@media (max-width: 56rem) {
+  .desk { grid-template-columns: minmax(0, 1fr); }
+}
+
+.conversation,
+.panel {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  padding: 1.1rem 1.25rem 1.25rem;
+}
+.side { display: grid; gap: 1rem; }
+
+.thread {
+  list-style: none;
+  margin: 1rem 0;
+  padding: 0;
+  display: grid;
+  gap: 0.75rem;
+  min-height: 8rem;
+}
+.thread > li { max-width: 34rem; }
+.thread .from {
+  display: block;
+  font: 600 0.68rem/1.2 var(--mono);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin-bottom: 0.15rem;
+}
+.thread .customer { justify-self: end; text-align: right; }
+.thread .customer p {
+  display: inline-block;
+  margin: 0;
+  padding: 0.45rem 0.85rem;
+  border-radius: 14px 14px 4px 14px;
+  background: var(--ink);
+  color: var(--paper);
+}
+.thread .tool p,
+.thread .failed p { margin: 0; }
+.thread .failed p { color: var(--warn); }
+.thread .ui { max-width: none; }
+
+/* Freight's view is Freight's: the app only gives it a frame, and says whose it is. */
+.thread .view {
+  border: 1px dashed var(--line);
+  border-radius: 14px;
+  padding: 0.5rem;
+}
+mcp-app { border-radius: 8px; }
+.thread .view .stopped { margin: 0.4rem 0.5rem; color: var(--warn); font-size: 0.9rem; }
+
+.composer { display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap; }
+.hint { color: var(--muted); font-size: 0.85rem; }
+
+.tags { list-style: none; margin: 0.4rem 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 0.35rem; }
+.tags li {
+  font: 0.78rem/1.3 var(--mono);
+  padding: 0.15rem 0.5rem;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+}
+#tools-app li { border-style: dashed; color: var(--muted); }
+
+.lines { list-style: none; margin: 0.4rem 0 0; padding: 0; display: grid; gap: 0.3rem; font-size: 0.88rem; }
+.lines code { font: 0.8rem/1.3 var(--mono); }
+.lines .quiet { color: var(--muted); }
+.lines .by { color: var(--muted); }
+.lines .held::before { content: '✓ '; color: var(--accent); font-weight: 700; }
+.lines .broken::before { content: '✗ '; color: var(--warn); font-weight: 700; }
+.lines .broken { color: var(--warn); }
+
+.switch { display: flex; align-items: center; gap: 0.5rem; margin-top: 0.6rem; font-weight: 600; }
+.switch input { width: 1.1rem; height: 1.1rem; accent-color: var(--warn); }

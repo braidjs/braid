@@ -671,6 +671,8 @@ frame's document is already gone, so there is nobody left to ask.
 
 Events: `mcp-app:initialized`, `mcp-app:error` (detail: the error), `mcp-app:closed`.
 
+[`examples/helpdesk`](https://github.com/braidjs/braid/tree/main/examples/helpdesk) hosts a vendor's view this way, with a switch that has the view try what it should not.
+
 ---
 
 ## Custom Element Adapter

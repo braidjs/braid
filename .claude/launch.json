@@ -124,6 +124,17 @@
         "examples/concierge/server.mjs"
       ],
       "port": 3919
+    },
+    {
+      "name": "helpdesk",
+      "runtimeExecutable": "env",
+      "runtimeArgs": [
+        "PORT=3920",
+        "BRAID_TSCONFIG=tsconfig.base.json",
+        "node",
+        "examples/helpdesk/server.mjs"
+      ],
+      "port": 3920
     }
   ]
 }

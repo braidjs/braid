@@ -1,0 +1,22 @@
+{
+  "name": "helpdesk-demo",
+  "version": "1.0.0",
+  "private": true,
+  "description": "A support desk whose agent uses a vendor's MCP server: reached through the Braid gateway, its A2UI drawn in the app's own styles, and its MCP App hosted in a sandbox.",
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "start": "node server.mjs"
+  },
+  "dependencies": {
+    "@braidlabs/core": "^0.10.0",
+    "@braidlabs/gateway": "^0.10.0",
+    "@braidlabs/sdui": "^0.10.0",
+    "@modelcontextprotocol/client": "^2.4.0",
+    "@modelcontextprotocol/ext-apps": "^2.0.4",
+    "@modelcontextprotocol/server": "^2.4.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
+  }
+}

@@ -490,6 +490,8 @@ await surface.pushToolResult(result);
 
 Not covered yet: `a2ui://` layout templates (`_meta["org.a2ui/ui"].resourceUri`, `resources/read` and its cache) and `resource_link` items; `callMcpTool` and `McpApp` from the MCP catalog; retrying an `input_required` call. `e2e/a2ui-mcp.e2e.ts` runs it in Chromium against the official SDK client and server, on 2026-07-28 and 2025-11-25.
 
+[`examples/helpdesk`](https://github.com/braidjs/braid/tree/main/examples/helpdesk) is a whole app around it: a vendor's MCP server through the gateway, its A2UI in the app's own styles, and an MCP App from the same server whose tool call updates the surface.
+
 `examples/concierge` puts it together: a CMS-authored screen prerendered per renderer, an agent's surface through the projector, `Card` drawn by the host's element and `FlightCard` by a Braid fragment.
 
 ---
