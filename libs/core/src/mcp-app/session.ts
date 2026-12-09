@@ -13,11 +13,16 @@
  * | `resources/read`              | the host's handler, for a URI the host allowed                     |
  * | `ui/open-link`                | http(s) only; the host's handler, or a new tab without an opener   |
  * | `ui/message`                  | the host's handler, or refused                                     |
+ * | `ui/update-model-context`     | the host's handler, or refused                                     |
  * | `ui/notifications/size-changed` | the frame's height                                               |
  * | `ui/request-display-mode`     | `inline`, the only mode this host draws                            |
  *
  * Nothing reaches the view before it says it is initialized, and the tool's input always reaches it
  * before the tool's result.
+ *
+ * A method outside that table — an extension's, such as A2UI's `ui/notifications/data-model-change`
+ * — goes to the handler's `extension` hooks when it has them, and is refused when it does not. A
+ * host sends an extension's notifications with `notify()`.
  */
 
 /** The protocol version this host speaks. */
@@ -42,6 +47,20 @@ export interface McpAppHandler {
   message?(params: { role: 'user'; content: readonly unknown[] }): void | Promise<void>;
   /** Takes the view's log messages (`notifications/message`). */
   log?(params: unknown): void;
+  /**
+   * Takes context the view wants the model to have on later turns (`ui/update-model-context`).
+   * Without it the request is refused.
+   */
+  updateModelContext?(params: { content?: readonly unknown[]; structuredContent?: Record<string, unknown> }): void | Promise<void>;
+  /**
+   * Methods this host does not implement itself: an extension's, such as A2UI's. `request` answers a
+   * request (throw `McpAppRefusal` to refuse it in words the view may see); `notification` takes a
+   * notification. Absent, requests are refused as "method not found" and notifications dropped.
+   */
+  extension?: {
+    request?(method: string, params: unknown): unknown;
+    notification?(method: string, params: unknown): void;
+  };
 }
 
 export interface McpAppHostContext {
@@ -94,7 +113,11 @@ const TOO_MANY_REQUESTS = -32000;
 /** Requests from one view the host works on at once. More are refused, not queued. */
 export const MCP_APP_MAX_IN_FLIGHT = 16;
 
-class RpcError extends Error {
+/**
+ * A refusal worded for the view. Anything else a handler throws reaches the view as "the host could
+ * not complete" it, because a host's own errors can name internal URLs and systems.
+ */
+export class McpAppRefusal extends Error {
   constructor(
     readonly code: number,
     message: string,
@@ -102,6 +125,24 @@ class RpcError extends Error {
     super(message);
   }
 }
+const RpcError = McpAppRefusal;
+/** JSON-RPC's code for invalid parameters, for an `McpAppRefusal`. */
+export const MCP_APP_INVALID_PARAMS = -32602;
+
+/** Notifications a host sends through this session's own methods, never through `notify()`. */
+const RESERVED_NOTIFICATIONS = new Set([
+  'ui/notifications/tool-input',
+  'ui/notifications/tool-input-partial',
+  'ui/notifications/tool-result',
+  'ui/notifications/tool-cancelled',
+  'ui/notifications/host-context-changed',
+  'ui/notifications/sandbox-resource-ready',
+  'ui/resource-teardown',
+]);
+
+/** Whether a host may send `method` with `notify()`: an extension's, under `ui/`. */
+export const isExtensionNotification = (method: string): boolean =>
+  method.startsWith('ui/') && !RESERVED_NOTIFICATIONS.has(method);
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -160,6 +201,17 @@ export class McpAppSession {
 
   toolCancelled(reason?: string): void {
     this.#notify('ui/notifications/tool-cancelled', reason === undefined ? {} : { reason });
+  }
+
+  /**
+   * Sends the view an extension's notification — A2UI's `ui/notifications/data-model-update`, say —
+   * once it is initialized, in order with everything else. The protocol's own notifications have
+   * methods of their own here, and are refused.
+   */
+  notify(method: string, params: unknown): void {
+    if (!isExtensionNotification(method))
+      throw new Error(`"${method}" is not an extension notification`);
+    this.#notify(method, params);
   }
 
   /** Tells the view what changed in its host context. */
@@ -273,6 +325,8 @@ export class McpAppSession {
       case 'notifications/message':
         this.#init.handler.log?.(params);
         return;
+      default:
+        if (isExtensionNotification(method)) this.#init.handler.extension?.notification?.(method, params);
     }
   }
 
@@ -292,8 +346,13 @@ export class McpAppSession {
         return this.#message(params);
       case 'ui/request-display-mode':
         return { mode: 'inline' };
-      default:
+      case 'ui/update-model-context':
+        return this.#updateModelContext(params);
+      default: {
+        const extension = this.#init.handler.extension?.request;
+        if (extension && method.startsWith('ui/')) return extension(method, params);
         throw new RpcError(METHOD_NOT_FOUND, `this host does not support "${method}"`);
+      }
     }
   }
 
@@ -312,6 +371,7 @@ export class McpAppSession {
         ...(handler.readResource && this.#init.allowedResources?.length ? { serverResources: {} } : {}),
         ...(handler.log ? { logging: {} } : {}),
         ...(handler.message ? { message: { text: {} } } : {}),
+        ...(handler.updateModelContext ? { updateModelContext: { text: {} } } : {}),
       },
       hostContext: this.#init.hostContext(),
     };
@@ -355,6 +415,22 @@ export class McpAppSession {
     const { openLink } = this.#init.handler;
     if (openLink) await openLink(url.href);
     else window.open(url.href, '_blank', 'noopener,noreferrer');
+    return {};
+  }
+
+  async #updateModelContext(params: unknown): Promise<unknown> {
+    const { updateModelContext } = this.#init.handler;
+    if (!updateModelContext) throw new RpcError(METHOD_NOT_FOUND, 'this host does not take model context');
+    if (!isObject(params)) throw new RpcError(INVALID_PARAMS, 'ui/update-model-context needs params');
+    const { content, structuredContent } = params;
+    if (content !== undefined && !Array.isArray(content))
+      throw new RpcError(INVALID_PARAMS, 'ui/update-model-context content must be an array');
+    if (structuredContent !== undefined && !isObject(structuredContent))
+      throw new RpcError(INVALID_PARAMS, 'ui/update-model-context structuredContent must be an object');
+    await updateModelContext({
+      ...(content !== undefined ? { content } : {}),
+      ...(structuredContent !== undefined ? { structuredContent } : {}),
+    });
     return {};
   }
 

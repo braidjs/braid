@@ -1,6 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mcpAppFeatures, mcpAppPolicy } from './policy.js';
-import { MCP_APP_MAX_IN_FLIGHT, McpAppSession, type McpAppHandler, type McpAppSessionInit } from './session.js';
+import {
+  MCP_APP_INVALID_PARAMS,
+  MCP_APP_MAX_IN_FLIGHT,
+  McpAppRefusal,
+  McpAppSession,
+  type McpAppHandler,
+  type McpAppSessionInit,
+} from './session.js';
 
 describe('mcpAppPolicy()', () => {
   it('is the reference policy with the secure defaults when nothing is declared', () => {
@@ -229,6 +236,65 @@ describe('McpAppSession', () => {
     notify('ui/notifications/size-changed', { height: -1, width: 'wide' });
     await settle();
     expect(onSize.mock.calls).toEqual([[{ width: 300, height: 240 }], [{}]]);
+  });
+
+  it('takes model context through the handler, declares it, and refuses it without one', async () => {
+    const updateModelContext = vi.fn();
+    const withHandler = make({}, { updateModelContext });
+    const answer = await withHandler.initialize();
+    expect((answer['result'] as Record<string, unknown>)['hostCapabilities']).toMatchObject({ updateModelContext: { text: {} } });
+    const ok = await withHandler.request('ui/update-model-context', { structuredContent: { score: 3 }, content: [{ type: 'text', text: 'hi' }] });
+    expect(ok['result']).toEqual({});
+    expect(updateModelContext).toHaveBeenCalledWith({ structuredContent: { score: 3 }, content: [{ type: 'text', text: 'hi' }] });
+    const bad = await withHandler.request('ui/update-model-context', { structuredContent: [1] });
+    expect((bad['error'] as { code: number }).code).toBe(-32602);
+
+    const without = make();
+    await without.initialize();
+    const refused = await without.request('ui/update-model-context', { content: [] });
+    expect((refused['error'] as { code: number }).code).toBe(-32601);
+  });
+
+  it('hands an extension’s methods to the handler, passing its refusals to the view in its words', async () => {
+    const notification = vi.fn();
+    const request = vi.fn((method: string, params: unknown) => {
+      if ((params as { call?: string }).call === 'no') throw new McpAppRefusal(MCP_APP_INVALID_PARAMS, 'Function "no" is not allowed');
+      if ((params as { call?: string }).call === 'boom') throw new Error('secret internal host detail');
+      return { value: `${method} ok` };
+    });
+    const view = make({}, { extension: { request, notification } });
+    await view.initialize();
+    view.notify('ui/notifications/data-model-change', { key: 'score', value: 4 });
+    // a protocol notification the session reads itself is never an extension's
+    view.notify('ui/notifications/size-changed', { height: 10 });
+    await view.settle();
+    expect(notification.mock.calls).toEqual([['ui/notifications/data-model-change', { key: 'score', value: 4 }]]);
+    expect((await view.request('ui/requests/function-call', { call: 'yes' }))['result']).toEqual({ value: 'ui/requests/function-call ok' });
+    expect((await view.request('ui/requests/function-call', { call: 'no' }))['error']).toEqual({
+      code: -32602,
+      message: 'Function "no" is not allowed',
+    });
+    const masked = (await view.request('ui/requests/function-call', { call: 'boom' }))['error'] as { message: string };
+    expect(masked.message).not.toContain('secret');
+    // only `ui/` methods are an extension's
+    expect(((await view.request('other/method', {}))['error'] as { code: number }).code).toBe(-32601);
+    expect(request).toHaveBeenCalledTimes(3);
+  });
+
+  it('sends an extension’s notifications in order once the view is initialized, and refuses the protocol’s own', async () => {
+    const view = make();
+    view.session.notify('ui/notifications/data-model-update', { key: 'a', value: 1 });
+    expect(() => view.session.notify('ui/notifications/tool-result', {})).toThrow(/not an extension notification/);
+    expect(() => view.session.notify('notifications/message', {})).toThrow(/not an extension notification/);
+    await view.settle();
+    expect(view.received).toEqual([]);
+    await view.initialize();
+    view.session.notify('ui/notifications/data-model-update', { key: 'a', value: 2 });
+    await view.settle();
+    expect(view.received.map((m) => m['params'])).toEqual([
+      { key: 'a', value: 1 },
+      { key: 'a', value: 2 },
+    ]);
   });
 
   it('answers methods it does not support with method-not-found', async () => {
