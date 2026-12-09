@@ -1,5 +1,5 @@
 import type { SduiCatalog } from '../lib/catalog.js';
-import { A2UI_BASIC_CATALOG_ID } from '../a2ui/basic.js';
+import { A2UI_BASIC_CATALOG_ID, A2UI_MCP_CATALOG_ID } from '../a2ui/basic.js';
 import {
   A2UI_LIMITS,
   A2uiError,
@@ -28,6 +28,11 @@ import {
   createEvaluator,
 } from './evaluate.js';
 import { type ComponentRegistry, drawSafely, renderSurface } from './render.js';
+import {
+  type McpAppOptions,
+  defineMcpAppBridge,
+  mcpAppComponent,
+} from './mcp-app.js';
 
 /**
  * `<a2ui-surface>` — an A2UI renderer that draws into the host's own page.
@@ -58,6 +63,10 @@ import { type ComponentRegistry, drawSafely, renderSurface } from './render.js';
  * could not be sent, or that an `a2ui_call_function` result answers without one, is reported as
  * an `error` naming its `functionCallId`. A call a listener cancels is the listener's to settle.
  *
+ * With `mcpApp`, it also draws A2UI's MCP catalog's `McpApp`: an MCP App, hosted in the host's
+ * own `<mcp-app>` from `@braidlabs/core/mcp-app` on the sandbox origin `mcpApp.proxy` serves (see
+ * `./mcp-app.ts`), and declares that catalog beside the basic one.
+ *
  * Attributes: `src`, `action-url`, `catalog-ids` (space-separated; the basic catalog by default),
  * `locale`, `time-zone`.
  */
@@ -69,6 +78,8 @@ export interface A2uiSurfaceOptions {
   readonly catalog?: SduiCatalog;
   readonly urlPolicy?: UrlPolicy;
   readonly functions?: Readonly<Record<string, HostFunction>>;
+  /** Draws `McpApp` components, in the host's `<mcp-app>` element. Off by default. */
+  readonly mcpApp?: McpAppOptions;
 }
 
 export interface A2uiSurfaceElement extends HTMLElement {
@@ -210,6 +221,13 @@ export function defineA2uiSurface(
   const tag = options.tag ?? 'a2ui-surface';
   const existing = customElements.get(tag);
   if (existing) return existing;
+  // under the host's own registry, which can still replace it
+  let builtIns: ComponentRegistry = {};
+  if (options.mcpApp) {
+    const bridge = `${tag}-mcp-app`;
+    defineMcpAppBridge(bridge, tag, options.mcpApp);
+    builtIns = { McpApp: mcpAppComponent(bridge) };
+  }
 
   class Surface extends HTMLElement implements A2uiSurfaceElement {
     readonly surfaces = new A2uiSurfaces();
@@ -241,7 +259,10 @@ export function defineA2uiSurface(
     /** Surfaces a tool result created: the ones whose data models go with MCP calls. */
     readonly #toolSurfaces = new Set<string>();
     /** Each attached data model as last copied, with the revision it was copied at. */
-    readonly #snapshots = new Map<string, { revision: number; value: unknown }>();
+    readonly #snapshots = new Map<
+      string,
+      { revision: number; value: unknown }
+    >();
     /**
      * Surfaces an `a2ui_error` call's answer last changed: what is wrong with them is not
      * reported, until the agent changes them otherwise or a person acts on them.
@@ -256,6 +277,8 @@ export function defineA2uiSurface(
       const ids = (this.getAttribute('catalog-ids') ?? A2UI_BASIC_CATALOG_ID)
         .split(/\s+/)
         .filter(Boolean);
+      if (options.mcpApp && !ids.includes(A2UI_MCP_CATALOG_ID))
+        ids.push(A2UI_MCP_CATALOG_ID);
       return { '1.0': { supportedCatalogIds: ids } } as const;
     }
 
@@ -734,7 +757,9 @@ export function defineA2uiSurface(
           (error) => this.#problem(id, error),
           () =>
             renderSurface(surface, {
-              registry: this.registry,
+              registry: options.mcpApp
+                ? { ...builtIns, ...this.registry }
+                : this.registry,
               catalog: options.catalog,
               evaluator: this.#evaluatorFor(id),
               urlPolicy: options.urlPolicy,

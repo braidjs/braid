@@ -22,3 +22,4 @@ export * from './web/render.js';
 export { patchChildren } from './web/dom.js';
 export * from './web/html.js';
 export * from './web/element.js';
+export { MCP_APP_LIMITS, type McpAppOptions } from './web/mcp-app.js';
