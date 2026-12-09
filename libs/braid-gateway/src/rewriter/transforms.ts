@@ -23,6 +23,10 @@ export interface CspNonces {
  * The directives that govern a `<script>` or `<style>` element, most specific first: the first one
  * a policy contains is the one the browser enforces for that element, and the rest are ignored.
  * The `-attr` directives are left out on purpose; they govern inline handlers and `style=""`.
+ *
+ * A browser too old to know `*-src-elem` (Safari before 15.4, Firefox before 108) enforces
+ * `*-src` instead, so a shell giving the two different nonces cannot satisfy both generations
+ * with one attribute; we follow the spec.
  */
 const EFFECTIVE_DIRECTIVES = {
   script: ['script-src-elem', 'script-src', 'default-src'],
@@ -31,6 +35,9 @@ const EFFECTIVE_DIRECTIVES = {
 
 /** A `'nonce-…'` source expression. The keyword is case-insensitive; the value is base64. */
 const NONCE_SOURCE = /^'nonce-([A-Za-z0-9+/_-]+={0,2})'$/i;
+
+/** CSP splits on ASCII whitespace only, not on everything `\s` matches. */
+const ASCII_WHITESPACE = /[\t\n\f\r ]+/;
 
 /**
  * The shell's CSP nonces, read from its own response headers — one per element type.
@@ -43,35 +50,50 @@ const NONCE_SOURCE = /^'nonce-([A-Za-z0-9+/_-]+={0,2})'$/i;
  * Reading the nonce off the shell's *own* CSP is the only correct source. Minting one here would
  * be worse than useless: a nonce the shell's policy does not list is not trusted, and a nonce
  * reused across responses is not a nonce. If the shell does not send a policy, or sends one
- * without a nonce, the type's nonce is null and nothing is stamped — an unrestricted page needs no
- * attribute, and a policy using hashes or `'unsafe-inline'` is not ours to second-guess.
+ * without a nonce, the type's nonce is null — an unrestricted page needs no attribute, and a
+ * policy using hashes or `'unsafe-inline'` is not ours to second-guess. Only the enforced
+ * `Content-Security-Policy` header is read: `-Report-Only` blocks nothing, and a policy in a
+ * `<meta>` tag is not seen at all.
  *
  * The header is parsed the way the browser parses it: several `Content-Security-Policy` headers
  * arrive joined by `, `, and each is a separate policy; directives are split on `;`, names are
- * case-insensitive, and a repeated directive is ignored in favour of the first. Scripts and styles
- * are resolved separately (see {@link EFFECTIVE_DIRECTIVES}), because a shell may well use a
- * different nonce for each, and the specific directive shadows `default-src` even without a nonce.
+ * case-insensitive, a token with non-ASCII in it is skipped, and a repeated directive is ignored
+ * in favour of the first. Scripts and styles are resolved separately (see
+ * {@link EFFECTIVE_DIRECTIVES}), because a shell may well use a different nonce for each, and the
+ * specific directive shadows `default-src` even when it names no nonce.
  *
- * **Several policies.** The browser enforces every policy, so a tag must satisfy each of them,
- * yet it carries one `nonce` attribute. Policies that name no nonce for the type do not care which
- * one is stamped, so only the nonce-naming ones count: the answer is the first nonce, in policy
- * order, that every one of them lists. When no nonce is common to all of them, no attribute can
- * satisfy them all, and the tag stands or falls on whether the other policies admit it some other
- * way (a host source for an external script, say). We then stamp the first policy's nonce rather
- * than nothing: it is still one the shell issued, an extra nonce never makes a tag less allowed,
- * and it satisfies at least that policy. The conflict is the shell's to fix; the gateway cannot.
+ * **Several policies.** The browser enforces every policy, so a tag must satisfy each of them, yet
+ * it carries one `nonce` attribute, and a tag cannot satisfy two different nonces. Policies that
+ * name no nonce for the type do not care which one is stamped, so only the nonce-naming ones
+ * count: the answer is the first nonce, in policy order, that every one of them lists (a policy may
+ * list several). When they share none, no attribute can satisfy them all, and the tag stands or
+ * falls on whether the others admit it some other way (a host source for an external script, say).
+ * We then take the first nonce of the first policy that names one, rather than nothing: it is
+ * still one the shell issued, an extra nonce never makes a tag less allowed, and it satisfies at
+ * least that policy. The conflict is the shell's to fix; the gateway cannot.
  */
-export function cspNonceOf(headers: Headers): CspNonces {
+export function cspNoncesOf(headers: Headers): CspNonces {
   const policies = (headers.get('content-security-policy') ?? '').split(',').map(parsePolicy);
   return { script: nonceFor(policies, EFFECTIVE_DIRECTIVES.script), style: nonceFor(policies, EFFECTIVE_DIRECTIVES.style) };
+}
+
+/**
+ * The shell's CSP nonce as one value: the script nonce, else the style nonce. Kept for callers of
+ * the single-nonce form; {@link cspNoncesOf} is the per-type answer the gateway itself uses.
+ */
+export function cspNonceOf(headers: Headers): string | null {
+  const { script, style } = cspNoncesOf(headers);
+  return script ?? style;
 }
 
 /** One serialized policy as a map of lower-cased directive name to its source expressions. */
 function parsePolicy(serialized: string): Map<string, string[]> {
   const directives = new Map<string, string[]>();
   for (const token of serialized.split(';')) {
-    const [name, ...sources] = token.trim().split(/\s+/);
-    const key = name?.toLowerCase();
+    // eslint-disable-next-line no-control-regex -- the CSP spec's own definition of an ASCII string
+    if (/[^\x00-\x7f]/.test(token)) continue;
+    const [name = '', ...sources] = token.split(ASCII_WHITESPACE).filter(Boolean);
+    const key = name.toLowerCase();
     if (key && !directives.has(key)) directives.set(key, sources);
   }
   return directives;
@@ -81,26 +103,30 @@ function nonceFor(policies: Map<string, string[]>[], chain: readonly string[]): 
   // the nonces each policy accepts for this type; a policy that names none places no constraint
   const accepted = policies
     .map((policy) => {
-      const directive = chain.find((name) => policy.has(name));
-      const sources = directive ? policy.get(directive)! : [];
+      const sources = chain.map((name) => policy.get(name)).find((found) => found !== undefined) ?? [];
       return sources.map((source) => NONCE_SOURCE.exec(source)?.[1]).filter((nonce) => nonce !== undefined);
     })
     .filter((nonces) => nonces.length > 0);
 
-  const [first, ...rest] = accepted;
-  if (!first) return null;
-  return first.find((nonce) => rest.every((nonces) => nonces.includes(nonce))) ?? first[0]!;
+  const [first = [], ...rest] = accepted;
+  return first.find((nonce) => rest.every((nonces) => nonces.includes(nonce))) ?? first[0] ?? null;
 }
 
 /**
- * Stamps the shell's nonces onto generated inline markup: each `<script>` gets the script nonce
- * and each `<style>` the style nonce. A type with no nonce is left unstamped.
+ * Stamps the shell's nonce onto generated inline markup. A no-op when the shell has no nonce.
+ *
+ * Given one string, every `<script>` and `<style>` gets it. Given {@link CspNonces}, each tag gets
+ * its own type's nonce, and a type with none borrows the other's: a nonce that does not match
+ * costs nothing, since the browser still checks the tag against the directive's other sources,
+ * and it keeps an unrestricted type stamped the way the single-nonce form always stamped it.
  */
-export function withNonce(markup: string, nonces: CspNonces | null): string {
-  if (!nonces) return markup;
+export function withNonce(markup: string, nonce: string | CspNonces | null): string {
+  if (!nonce) return markup;
+  const { script, style } = typeof nonce === 'string' ? { script: nonce, style: nonce } : nonce;
+  const forTag = { script: script ?? style, style: style ?? script };
   return markup.replace(/<(script|style)(?=[\s>])/g, (tag, name: 'script' | 'style') => {
-    const nonce = nonces[name];
-    return nonce ? `${tag} nonce="${escapeAttribute(nonce)}"` : tag;
+    const value = forTag[name];
+    return value ? `${tag} nonce="${escapeAttribute(value)}"` : tag;
   });
 }
 
@@ -590,10 +616,11 @@ export interface PierceOptions {
    */
   headScript?: string;
   /**
-   * The shell's CSP nonces, so injected inline markup survives a strict policy. See
-   * {@link cspNonceOf} for why these must come from the shell rather than be minted here.
+   * The shell's CSP nonce — one string for every tag, or one per element type — so injected
+   * inline markup survives a strict policy. See {@link cspNoncesOf} for why it must come from the
+   * shell rather than be minted here.
    */
-  nonces?: CspNonces;
+  nonce?: string | CspNonces | null;
 }
 
 /**
@@ -622,7 +649,7 @@ export interface PierceOptions {
  * not track `<template>`, so an outlet inside one claims a fragment like any other.
  */
 export function pierceShellHtml(options: PierceOptions): ReadableStream<Uint8Array> {
-  const { shell, headScript, nonces } = options;
+  const { shell, headScript, nonce } = options;
 
   const pending = new Map(options.fragments.map((fragment) => [fragment.fragmentId, fragment]));
   /** Fragments an outlet took, so a named slot that asks for one later can be told why it is empty. */
@@ -758,7 +785,7 @@ export function pierceShellHtml(options: PierceOptions): ReadableStream<Uint8Arr
           stylesInjected = true;
           // Styles first: the slot layout rules must land before any fragment content is parsed,
           // and an async measurement script must never be what delays them.
-          tag.prepend(withNonce(BRAID_SHELL_STYLES + (headScript ?? ''), nonces ?? null));
+          tag.prepend(withNonce(BRAID_SHELL_STYLES + (headScript ?? ''), nonce ?? null));
         },
       },
 

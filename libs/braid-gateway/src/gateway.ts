@@ -51,7 +51,7 @@ import {
   type TelemetryOptions,
 } from './telemetry.js';
 import {
-  cspNonceOf,
+  cspNoncesOf,
   PendingPierceTarget,
   pierceShellHtml,
   PierceTarget,
@@ -1698,10 +1698,10 @@ export function createGateway(options: GatewayOptions): BraidGateway {
       pierceShellHtml({
         shell: shell.body,
         fragments: targets,
-        // From the shell's own policy — see `cspNonceOf`. Without this, a strict CSP drops the
+        // From the shell's own policy — see `cspNoncesOf`. Without this, a strict CSP drops the
         // slot layout rule and the collector silently, leaving a page that renders wrong with
         // nothing in any server log to explain it.
-        nonces: cspNonceOf(shell.headers),
+        nonce: cspNoncesOf(shell.headers),
         // `defer` rather than `async`: the collector registers buffered observers, so it does not
         // race the paint it measures, and deferring keeps it off the parser's critical path.
         ...(vitalsEnabled ? { headScript: `<script src="${BRAID_VITALS_SCRIPT_PATH}" defer></script>` } : {}),
