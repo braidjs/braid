@@ -171,11 +171,11 @@ const client = new Client(
     }),
   },
 );
-await client.connect(
-  new StreamableHTTPClientTransport(
-    new URL('/__braid/frag/freight/', location.href),
-  ),
-);
+// The hosted demo gives each visitor a Freight of their own and names it here: the gateway keeps
+// the page's cookies from the vendor, so the query string is how the vendor tells visitors apart.
+const freightUrl = new URL('/__braid/frag/freight/', location.href);
+if (typeof config.session === 'string') freightUrl.searchParams.set('s', config.session);
+await client.connect(new StreamableHTTPClientTransport(freightUrl));
 
 const { tools } = await client.listTools();
 const tool = (name) => tools.find((candidate) => candidate.name === name);
