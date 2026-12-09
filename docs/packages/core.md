@@ -626,8 +626,8 @@ defineMcpAppElement();
 const view = document.createElement('mcp-app');
 view.proxy = 'https://sandbox.example.com/__braid/sandbox';
 view.resource = { uri, html: contents.text, meta: contents._meta?.ui }; // from resources/read
-view.tools = tools;                       // from tools/list
-view.tool = calledTool;                   // the tool whose call this view shows
+view.tools = tools; // from tools/list
+view.tool = calledTool; // the tool whose call this view shows
 view.handler = {
   callTool: (params) => client.callTool(params),
   openLink: (url) => window.open(url, '_blank', 'noopener'),
@@ -656,13 +656,23 @@ handler's own error messages are not passed to the view.
 `_meta.ui.visibility` includes `app` (and, if set, in `allowedTools`); anything else is refused
 before the handler sees it. `resources/read` reaches `handler.readResource` only for URIs in
 `allowedResources`. `ui/open-link` accepts http(s) URLs only. `ui/message` is refused without a
-`message` handler. Browser features in `_meta.ui.permissions` are delegated only if listed in
-`grantedPermissions`.
+`message` handler, and `ui/update-model-context` without an `updateModelContext` one. Browser
+features in `_meta.ui.permissions` are delegated only if listed in `grantedPermissions`.
+
+**Extensions.** A `ui/` notification the host does not read itself, such as A2UI's
+`ui/notifications/data-model-change`, goes to `handler.extension.notification(method, params)`, and
+is dropped without it. A request the host does not implement is answered "method not found".
+`view.notify(method, params)` sends an extension's notification once the view is initialized, in
+order with everything else; at most `MCP_APP_MAX_QUEUED` (256) wait for a view that has not
+initialized, past which it throws, and a removed or failed element drops them. The protocol's own
+notifications, the host's and the view's, are refused there. `@braidlabs/sdui/web` builds A2UI's `McpApp` on these
+([sdui](./sdui.md#mcp-apps-inside-a-surface-mcpapp)).
 
 **What it is told.** The host context is presentation only — theme (the `theme` attribute, or the
 user's preference), locale (the `locale` attribute, the page's `lang`, or the browser's), time zone,
 width, `inline` display mode and the tool — never the user agent, platform or device. Nothing reaches
 the view before it says it is initialized, and the tool's input always arrives before its result.
+Setting `toolInput` again sends the new arguments again.
 
 **Size and teardown.** The view's `size-changed` sets the element's height, up to `maxHeight`.
 `close()` sends `ui/resource-teardown`, waits up to `teardownTimeoutMs` (500 ms) for the view to

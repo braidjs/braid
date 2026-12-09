@@ -24,6 +24,11 @@ interface Managed {
   handlers: Map<string, (event: Event) => void>;
   /** JSON of the last structured property set, so it is set only when it changes. */
   props: Map<string, string>;
+  /**
+   * The last string property set, compared as it is: a large one — an MCP App's document — is not
+   * copied on every draw to learn that it has not changed.
+   */
+  texts?: Map<string, string>;
 }
 
 const managed = new WeakMap<Element, Managed>();
@@ -103,6 +108,15 @@ function update(element: Element, view: ViewElement, svg: boolean): void {
       } else if (target[name] !== value) target[name] = value;
       continue;
     }
+    if (typeof value === 'string') {
+      const texts = (state.texts ??= new Map());
+      if (texts.get(name) === value) continue;
+      texts.set(name, value);
+      state.props.delete(name);
+      target[name] = value;
+      continue;
+    }
+    state.texts?.delete(name);
     // A structured property — a fragment's props, a host element's a2ui — goes in a fresh copy,
     // and only when it changed: a fragment hears every assignment as new props.
     const json = JSON.stringify(value) ?? 'undefined';

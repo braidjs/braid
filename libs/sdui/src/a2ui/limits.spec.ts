@@ -172,3 +172,31 @@ describe('an update costs what it changes', () => {
     }
   });
 });
+
+describe('an McpApp’s HTML', () => {
+  const app = (component: string, htmlContent: unknown) => ({
+    version: '1.0',
+    updateComponents: {
+      surfaceId: 's',
+      components: [{ id: 'root', component, htmlContent }],
+    },
+  });
+
+  it('may be past the string limit, since it runs in the sandbox rather than in the page', () => {
+    expect(() =>
+      parseA2uiMessage(app('McpApp', 'x'.repeat(150_000))),
+    ).not.toThrow();
+  });
+
+  it('is still bounded, and the exemption is McpApp’s literal htmlContent alone', () => {
+    expect(() =>
+      parseA2uiMessage(app('McpApp', 'x'.repeat(1_900_001))),
+    ).toThrow(/MCP App of more than/);
+    expect(() => parseA2uiMessage(app('Text', 'x'.repeat(150_000)))).toThrow(
+      /string of more than 100000/,
+    );
+    expect(() =>
+      parseA2uiMessage(app('McpApp', ['x'.repeat(150_000)])),
+    ).toThrow(/string of more than 100000/);
+  });
+});

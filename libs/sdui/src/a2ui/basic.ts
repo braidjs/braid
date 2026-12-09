@@ -119,3 +119,21 @@ export const a2uiBasicManifest: ClientManifest = createClientManifest(
     version: '1.0.0',
   },
 );
+
+export const A2UI_MCP_CATALOG_ID =
+  'https://a2ui.org/specification/v1_0/catalogs/mcp/catalog.json';
+
+/**
+ * A2UI's MCP catalog, as an SDUI catalog: `McpApp`, an MCP App drawn inside a surface. Its
+ * functions (`callMcpTool` and the rest) are not here: this renderer does not run them, and an
+ * `McpApp`'s `ui/requests/function-call` is refused. A client that renders the component —
+ * `defineA2uiSurface({ mcpApp })` — declares this catalog's id beside the basic one.
+ */
+export const a2uiMcpCatalog: SduiCatalog = Object.freeze({
+  sduiCatalog: '1',
+  a2ui: { catalogId: A2UI_MCP_CATALOG_ID, title: 'A2UI MCP Catalog' },
+  components: {
+    // without it the component is a sandboxed app the person needed: a placeholder says so
+    McpApp: component('McpApp', { fallback: 'placeholder' }),
+  },
+}) as SduiCatalog;

@@ -189,6 +189,12 @@ export const A2UI_LIMITS = Object.freeze({
   values: 50_000,
   /** Characters in one string. */
   string: 100_000,
+  /**
+   * Characters in an `McpApp`'s literal `htmlContent`: an MCP App is one document, often a bundle,
+   * and it is never laid out in the page — it runs in the sandbox. A message read as text is also
+   * held to `messageChars`; one handed over parsed is held to this, per app.
+   */
+  appHtml: 1_900_000,
   /** Characters in an id, a surface id, a component name, a catalog id. */
   id: 512,
   /** Messages in one stream read by {@link parseA2uiStream}. */
@@ -444,6 +450,28 @@ function checkComponents(raw: unknown, path: string, walk: Walk): void {
       checkString(component['@catalogId'], pointer(at, '@catalogId'), walk);
     for (const [key, value] of Object.entries(component)) {
       if (key === 'id' || key === 'component' || key === '@catalogId') continue;
+      if (
+        key === 'htmlContent' &&
+        component['component'] === 'McpApp' &&
+        typeof value === 'string' &&
+        value.length > A2UI_LIMITS.string
+      ) {
+        if (value.length > A2UI_LIMITS.appHtml)
+          fail(
+            'VALIDATION_FAILED',
+            `is an MCP App of more than ${A2UI_LIMITS.appHtml} characters`,
+            pointer(at, key),
+            walk,
+          );
+        if (--walk.values < 0)
+          fail(
+            'VALIDATION_FAILED',
+            `the message holds more than ${A2UI_LIMITS.values} values`,
+            pointer(at, key),
+            walk,
+          );
+        continue;
+      }
       checkValue(value, pointer(at, key), 1, walk, true);
     }
   }

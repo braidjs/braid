@@ -1,6 +1,6 @@
 # First-class A2UI and MCP Apps across core, gateway and sdui — plan
 
-Status: approved 2026-12-07 — P1–P2 built (gateway `streaming` and `sandbox`; `@braidlabs/core/mcp-app`), P3 built (`kind: 'mcp'`), P4–P5 to do · Speaks: [A2UI v1.0](https://a2ui.org/specification/v1.0-a2ui/),
+Status: approved 2026-12-07 — P1–P2 built (gateway `streaming` and `sandbox`; `@braidlabs/core/mcp-app`), P3 built (`kind: 'mcp'`), P4–P5 built · Speaks: [A2UI v1.0](https://a2ui.org/specification/v1.0-a2ui/),
 [MCP Apps 2026-01-26](https://github.com/modelcontextprotocol/ext-apps) (`io.modelcontextprotocol/ui`) · Builds on:
 the untrusted tier in `@braidlabs/core`, `@braidlabs/gateway`, `@braidlabs/sdui` (see `sdui-cms-plan.md`)
 
@@ -108,11 +108,23 @@ Follow-ups: `a2ui://` templates (`resourceUri`, `resources/read`, TTL cache, liv
 `input_required`; a capability for renderers that delegate agent functions, so `agentFunctions` need not
 be the agent's word about its renderers.
 
-### P5 — `McpApp` in the web renderer
+### P5 — `McpApp` in the web renderer — built
 
 The upstream MCP catalog's `McpApp`, drawn by `<mcp-app>`; `allowedTools` enforced; a tool call with no
 MCP client becomes an A2UI action named after the tool, `ui/message` an `a2ui.mcpAppMessage` action;
 `data.paths` sync both ways.
+
+As built: `defineA2uiSurface({ mcpApp: { proxy } })` draws it and declares the MCP catalog. The
+component is a bridge element hosting the host's own `<mcp-app>` in its shadow root, so `sdui` takes
+no dependency on core; core gained `ui/update-model-context`, `handler.extension.notification` for an extension's
+`ui/*` notifications, and `notify()`. A tool call goes to the surface's `callTool` when it has one. The
+reserved `data.paths` keys map to the protocol's tool input, tool result and model context, as the
+reference renderer does. The host narrows the agent's `csp` with `allowedDomains`, and an app's
+actions and writes are rate limited. An `McpApp`'s literal `htmlContent` may run to 1.9M characters, past the
+100,000-character string limit, since a real app is a bundle. Cut: `allowedFunctions` and
+`ui/requests/function-call` (refused; this renderer runs none of the MCP catalog's functions), and
+those functions (`callMcpTool` and the rest). `e2e/a2ui-mcp-app.e2e.ts` runs it in Chromium around an
+app built with the official SDK.
 
 ## Later
 

@@ -1,7 +1,7 @@
 import { BraidError } from '../errors.js';
 import { createSandboxRealm, type SandboxRealm } from '../realm/sandbox-realm.js';
 import { mcpAppFeatures, mcpAppPolicy, type McpAppResourceCsp, type McpAppResourcePermissions } from './policy.js';
-import { McpAppSession, type McpAppHandler, type McpAppHostContext, type McpAppTool } from './session.js';
+import { MCP_APP_MAX_QUEUED, McpAppSession, isExtensionNotification, type McpAppHandler, type McpAppHostContext, type McpAppTool } from './session.js';
 
 /** An MCP App resource, as `resources/read` returns its contents. */
 export interface McpAppResource {
@@ -64,6 +64,9 @@ export class McpAppElement extends HTMLElement {
   #width = 0;
   #toolInput: { value: Record<string, unknown> | undefined } | null = null;
   #toolResult: { value: unknown } | null = null;
+  #notifications: { method: string; params: unknown }[] = [];
+  /** Removed, or failed: nothing more goes to the view until it is connected again. */
+  #disposed = false;
   #closing = false;
 
   set toolInput(value: Record<string, unknown> | undefined) {
@@ -74,6 +77,21 @@ export class McpAppElement extends HTMLElement {
   set toolResult(value: unknown) {
     this.#toolResult = { value };
     this.#session?.toolResult(value);
+  }
+
+  /**
+   * Sends the view an extension's notification (A2UI's `ui/notifications/data-model-update`, say),
+   * once it is initialized, in order. The protocol's own notifications are refused: they have
+   * properties of their own here.
+   */
+  notify(method: string, params: unknown): void {
+    if (this.#session) return this.#session.notify(method, params);
+    // checked now, not when the view connects, so a mistake throws where it was made
+    if (!isExtensionNotification(method)) throw new Error(`"${method}" is not an extension notification`);
+    if (this.#disposed) return; // there is no view to hear it
+    if (this.#notifications.length >= MCP_APP_MAX_QUEUED)
+      throw new Error(`more than ${MCP_APP_MAX_QUEUED} notifications are waiting for the view to initialize`);
+    this.#notifications.push({ method, params });
   }
 
   connectedCallback(): void {
@@ -108,6 +126,7 @@ export class McpAppElement extends HTMLElement {
     const name = resource?.uri ?? 'mcp-app';
     const abort = new AbortController();
     this.#abort = abort;
+    this.#disposed = false;
     this.#closing = false;
 
     try {
@@ -169,6 +188,7 @@ export class McpAppElement extends HTMLElement {
       });
       if (this.#toolInput) this.#session.toolInput(this.#toolInput.value);
       if (this.#toolResult) this.#session.toolResult(this.#toolResult.value);
+      for (const { method, params } of this.#notifications.splice(0)) this.#session.notify(method, params);
 
       this.#resize = new ResizeObserver(() => {
         const width = this.clientWidth;
@@ -192,6 +212,8 @@ export class McpAppElement extends HTMLElement {
     if (!this.#abort) return;
     this.#abort.abort();
     this.#abort = null;
+    this.#disposed = true;
+    this.#notifications = [];
     this.#resize?.disconnect();
     this.#resize = null;
     this.#session?.close();

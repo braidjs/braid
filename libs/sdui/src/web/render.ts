@@ -67,6 +67,16 @@ export interface RenderContext {
   checks(): { readonly valid: boolean; readonly messages: readonly string[] };
   /** The handler for an action prop, or `null` when there is none. Refuses while checks fail. */
   action(name: string): (() => void) | null;
+  /**
+   * A data-model location a prop names as a plain pointer, not a binding — an `McpApp`'s
+   * `data.paths` — relative to the component's scope: its value, and a way to write it back.
+   */
+  at(path: string): { readonly value: unknown; write(value: unknown): void };
+  /**
+   * Sends an action the component raises itself rather than one its props declare — an MCP App's
+   * tool call. Its context is bounded like any action's.
+   */
+  send(name: string, context: Record<string, unknown>): void;
   /** A URL prop, checked against the page's policy. */
   url(name: string, use: UrlUse): UrlCheck;
   markdown(text: string): MarkdownResult;
@@ -488,43 +498,53 @@ export function renderSurface(
         event['context'] ?? {},
         context.scope,
       );
-      // A copy: what was read from the data model goes on changing with it, and a listener may
-      // keep the message. And a bounded one: an action is a request, not a way to make a click
-      // copy and send everything a surface holds, as many times as it names it.
-      let contextValue: Record<string, unknown> = {};
-      if (isRecord(resolved)) {
-        const weight = options.evaluator.measure(resolved);
-        const json =
-          weight !== null && weight.chars <= MAX_ACTION_CONTEXT
-            ? JSON.stringify(resolved)
-            : undefined;
-        if (json !== undefined && json.length <= 6 * MAX_ACTION_CONTEXT)
-          contextValue = JSON.parse(json) as Record<string, unknown>;
-        else
-          options.report({
-            code: 'VALIDATION_FAILED',
-            message: `the action's context is larger than ${MAX_ACTION_CONTEXT} characters; it is sent empty`,
-            path: `/components/${context.id}`,
-          });
-      }
       const userMessage =
         event['userMessage'] !== undefined
           ? options.evaluator.text(event['userMessage'], context.scope)
           : undefined;
-      options.dispatch({
-        version: '1.0',
-        action: {
-          name: String(event['name']),
-          surfaceId: surface.id,
-          sourceComponentId: context.id,
-          timestamp: (options.now?.() ?? new Date()).toISOString(),
-          context:
-            detail === undefined ? contextValue : { ...contextValue, detail },
-          ...(userMessage ? { userMessage } : {}),
-        },
-      });
+      sendAction(context, String(event['name']), resolved, userMessage, detail);
     } else if (isRecord(action['functionCall']))
       options.evaluator.activate(action['functionCall'], context.scope);
+  };
+
+  const sendAction = (
+    context: RenderContext,
+    name: string,
+    resolved: unknown,
+    userMessage?: string,
+    detail?: unknown,
+  ): void => {
+    // A copy: what was read from the data model goes on changing with it, and a listener may
+    // keep the message. And a bounded one: an action is a request, not a way to make a click
+    // copy and send everything a surface holds, as many times as it names it.
+    let contextValue: Record<string, unknown> = {};
+    if (isRecord(resolved)) {
+      const weight = options.evaluator.measure(resolved);
+      const json =
+        weight !== null && weight.chars <= MAX_ACTION_CONTEXT
+          ? JSON.stringify(resolved)
+          : undefined;
+      if (json !== undefined && json.length <= 6 * MAX_ACTION_CONTEXT)
+        contextValue = JSON.parse(json) as Record<string, unknown>;
+      else
+        options.report({
+          code: 'VALIDATION_FAILED',
+          message: `the action's context is larger than ${MAX_ACTION_CONTEXT} characters; it is sent empty`,
+          path: `/components/${context.id}`,
+        });
+    }
+    options.dispatch({
+      version: '1.0',
+      action: {
+        name,
+        surfaceId: surface.id,
+        sourceComponentId: context.id,
+        timestamp: (options.now?.() ?? new Date()).toISOString(),
+        context:
+          detail === undefined ? contextValue : { ...contextValue, detail },
+        ...(userMessage ? { userMessage } : {}),
+      },
+    });
   };
 
   const contextFor = (
@@ -629,6 +649,15 @@ export function renderSurface(
       checks: () => options.evaluator.checks(raw('@checks'), scope),
       action: (name) =>
         isRecord(raw(name)) ? () => runAction(context, name) : null,
+      at(path) {
+        const pointer = formatPointer(resolvePointer(path, scope.base));
+        return {
+          value: options.evaluator.value({ '@path': path }, scope),
+          write: (next) => options.write(pointer, next),
+        };
+      },
+      // not a person's gesture: what the component raises does not count as one acting here
+      send: (name, value) => sendAction(context, name, value),
       url: (name, use) =>
         checkUrl(
           options.evaluator.value(raw(name), scope),

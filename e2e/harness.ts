@@ -28,7 +28,7 @@ export function bundleCore(): Promise<string> {
 const modules = new Map<string, Promise<string>>();
 
 /** A library from source, as one ES module, for a host page to import (see {@link HostOptions.modules}). */
-export function bundleModule(entry: string): Promise<string> {
+export function bundleModule(entry: string, options: { minify?: boolean } = {}): Promise<string> {
   let bundled = modules.get(entry);
   if (!bundled) {
     bundled = build({
@@ -40,6 +40,7 @@ export function bundleModule(entry: string): Promise<string> {
       write: false,
       tsconfig: `${root}tsconfig.base.json`,
       logLevel: 'silent',
+      minify: options.minify ?? false,
     }).then((result) => result.outputFiles[0].text);
     modules.set(entry, bundled);
   }
