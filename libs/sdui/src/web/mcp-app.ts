@@ -29,9 +29,10 @@ import type { ViewElement } from './view.js';
  *
  * Actions an app raises, and the values it writes, are rate limited (`MCP_APP_LIMITS`): an app needs
  * no person's click to send them. Bound values go to the app as `ui/notifications/data-model-update`
- * once it is initialized and whenever they change — not when the change was its own. `toolInput`
- * and `toolResult` also go as the protocol's own tool input and result, so a view written against
- * `@modelcontextprotocol/ext-apps` works unchanged.
+ * once it is initialized and whenever they change — not when the change was its own, unless the
+ * model holds it otherwise (a null that removes a key, an append at `/-`). `toolInput` and
+ * `toolResult` also go as the protocol's own tool input and result, so a view written against
+ * `@modelcontextprotocol/ext-apps` hears them in `ontoolinput` and `ontoolresult`.
  */
 
 export interface McpAppOptions {

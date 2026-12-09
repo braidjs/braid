@@ -8,7 +8,7 @@ import { App } from '@modelcontextprotocol/ext-apps';
 
 declare global {
   interface Window {
-    probe: {
+    a2uiProbe: {
       app: App;
       /** Every JSON-RPC message from the host: method, params, and an answer's id, result or error. */
       seen: Array<{
@@ -26,9 +26,9 @@ declare global {
   }
 }
 
-const seen: Window['probe']['seen'] = [];
+const seen: Window['a2uiProbe']['seen'] = [];
 window.addEventListener('message', (event) => {
-  const data = event.data as Window['probe']['seen'][number] & {
+  const data = event.data as Window['a2uiProbe']['seen'][number] & {
     jsonrpc?: string;
   };
   if (data && typeof data === 'object' && data.jsonrpc === '2.0')
@@ -40,10 +40,10 @@ const app = new App(
   {},
   { autoResize: false },
 );
-const log: Window['probe']['log'] = [];
+const log: Window['a2uiProbe']['log'] = [];
 app.ontoolinput = (params) => log.push(['tool-input', params]);
 app.ontoolresult = (params) => log.push(['tool-result', params]);
-window.probe = {
+window.a2uiProbe = {
   app,
   seen,
   log,
@@ -53,4 +53,4 @@ window.probe = {
 };
 
 await app.connect();
-window.probe.connected = true;
+window.a2uiProbe.connected = true;

@@ -130,7 +130,7 @@ async function start(): Promise<{ page: Page; app: Frame }> {
       if (frame.url() !== 'about:srcdoc') continue;
       if (
         await frame
-          .evaluate(() => window.probe?.connected === true)
+          .evaluate(() => window.a2uiProbe?.connected === true)
           .catch(() => false)
       )
         return { page, app: frame };
@@ -152,7 +152,7 @@ async function start(): Promise<{ page: Page; app: Frame }> {
 
 const updates = (app: Frame) =>
   app.evaluate(() =>
-    window.probe.seen
+    window.a2uiProbe.seen
       .filter((m) => m.method === 'ui/notifications/data-model-update')
       .map((m) => m.params),
   );
@@ -190,7 +190,7 @@ describe('A2UI McpApp with the official MCP Apps SDK', () => {
       }),
     ).toBe('blocked');
     await app.waitForFunction(() =>
-      window.probe.log.some(([kind]) => kind === 'tool-input'),
+      window.a2uiProbe.log.some(([kind]) => kind === 'tool-input'),
     );
     expect(await updates(app)).toEqual([
       { key: 'seat', value: { code: '1A', aisle: false } },
@@ -198,7 +198,7 @@ describe('A2UI McpApp with the official MCP Apps SDK', () => {
     ]);
     expect(
       await app.evaluate(
-        () => window.probe.log.find(([kind]) => kind === 'tool-input')![1],
+        () => window.a2uiProbe.log.find(([kind]) => kind === 'tool-input')![1],
       ),
     ).toEqual({
       arguments: { seat: { code: '1A', aisle: false }, party: 2 },
@@ -209,15 +209,17 @@ describe('A2UI McpApp with the official MCP Apps SDK', () => {
   it('refuses a tool outside allowedTools; a listed one becomes an action, or goes to callTool when the surface has one', async () => {
     const { page, app } = await start();
     const refused = await app.evaluate(() =>
-      window.probe.app.callServerTool({ name: 'cancel', arguments: {} }).then(
-        () => 'answered',
-        (error: Error) => error.message,
-      ),
+      window.a2uiProbe.app
+        .callServerTool({ name: 'cancel', arguments: {} })
+        .then(
+          () => 'answered',
+          (error: Error) => error.message,
+        ),
     );
     expect(refused).toMatch(/not available to this app/);
 
     const asAction = await app.evaluate(() =>
-      window.probe.app.callServerTool({
+      window.a2uiProbe.app.callServerTool({
         name: 'book',
         arguments: { seat: '4C' },
       }),
@@ -230,7 +232,7 @@ describe('A2UI McpApp with the official MCP Apps SDK', () => {
 
     await page.evaluate(() => window.host.answerTools());
     const called = await app.evaluate(() =>
-      window.probe.app.callServerTool({
+      window.a2uiProbe.app.callServerTool({
         name: 'book',
         arguments: { seat: '5D' },
       }),
@@ -249,7 +251,7 @@ describe('A2UI McpApp with the official MCP Apps SDK', () => {
   it('sends ui/message as a2ui.mcpAppMessage, and opens only http(s) links', async () => {
     const { page, app } = await start();
     await app.evaluate(() =>
-      window.probe.app.sendMessage({
+      window.a2uiProbe.app.sendMessage({
         role: 'user',
         content: [{ type: 'text', text: 'window seat please' }],
       }),
@@ -266,7 +268,7 @@ describe('A2UI McpApp with the official MCP Apps SDK', () => {
     ]);
     expect(
       await app.evaluate(() =>
-        window.probe.app.openLink({ url: 'javascript:alert(1)' }),
+        window.a2uiProbe.app.openLink({ url: 'javascript:alert(1)' }),
       ),
     ).toEqual({ isError: true });
     await page.close();
@@ -276,7 +278,7 @@ describe('A2UI McpApp with the official MCP Apps SDK', () => {
     const { page, app } = await start();
     await app.waitForFunction(
       () =>
-        window.probe.seen.filter(
+        window.a2uiProbe.seen.filter(
           (m) => m.method === 'ui/notifications/data-model-update',
         ).length === 2,
     );
@@ -292,7 +294,7 @@ describe('A2UI McpApp with the official MCP Apps SDK', () => {
     );
     await app.waitForFunction(
       () =>
-        window.probe.seen.filter(
+        window.a2uiProbe.seen.filter(
           (m) => m.method === 'ui/notifications/data-model-update',
         ).length === 3,
     );
@@ -300,7 +302,7 @@ describe('A2UI McpApp with the official MCP Apps SDK', () => {
 
     // the app changes one, by subpath: the data model takes it, and nothing comes back
     await app.evaluate(() =>
-      window.probe.raw({
+      window.a2uiProbe.raw({
         method: 'ui/notifications/data-model-change',
         params: { key: 'seat', subpath: '/aisle', value: true },
       }),
@@ -315,11 +317,11 @@ describe('A2UI McpApp with the official MCP Apps SDK', () => {
     // through a prototype, or to an unbound key: nothing
     await app.evaluate(() =>
       Promise.all([
-        window.probe.raw({
+        window.a2uiProbe.raw({
           method: 'ui/notifications/data-model-change',
           params: { key: 'seat', subpath: '/__proto__/x', value: 1 },
         }),
-        window.probe.raw({
+        window.a2uiProbe.raw({
           method: 'ui/notifications/data-model-change',
           params: { key: 'secret', value: 1 },
         }),
@@ -327,7 +329,7 @@ describe('A2UI McpApp with the official MCP Apps SDK', () => {
     );
 
     await app.evaluate(() =>
-      window.probe.app.updateModelContext({
+      window.a2uiProbe.app.updateModelContext({
         structuredContent: { picked: '1A aisle' },
       }),
     );
@@ -342,18 +344,18 @@ describe('A2UI McpApp with the official MCP Apps SDK', () => {
     ).toBeUndefined();
 
     await app.evaluate(() =>
-      window.probe.raw({
+      window.a2uiProbe.raw({
         id: 'fn-1',
         method: 'ui/requests/function-call',
         params: { call: 'formatString', args: {} },
       }),
     );
     await app.waitForFunction(() =>
-      window.probe.seen.some((m) => m.id === 'fn-1'),
+      window.a2uiProbe.seen.some((m) => m.id === 'fn-1'),
     );
     expect(
       await app.evaluate(
-        () => window.probe.seen.find((m) => m.id === 'fn-1')!.error!.code,
+        () => window.a2uiProbe.seen.find((m) => m.id === 'fn-1')!.error!.code,
       ),
     ).toBe(-32601);
 
@@ -362,7 +364,7 @@ describe('A2UI McpApp with the official MCP Apps SDK', () => {
     expect(await updates(app)).toHaveLength(3);
     expect(
       await app.evaluate(() =>
-        window.probe.seen
+        window.a2uiProbe.seen
           .filter((m) => m.method === 'ui/notifications/tool-input')
           .map((m) => m.params.arguments),
       ),
