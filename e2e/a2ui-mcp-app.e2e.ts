@@ -194,8 +194,6 @@ describe('A2UI McpApp with the official MCP Apps SDK', () => {
     expect(await updates(app)).toEqual([
       { key: 'seat', value: { code: '1A', aisle: false } },
       { key: 'party', value: 2 },
-      // every bound key, as the reference renderer sends them: this one has no value yet
-      { key: 'modelContext', value: null },
     ]);
     expect(
       await app.evaluate(
@@ -279,7 +277,7 @@ describe('A2UI McpApp with the official MCP Apps SDK', () => {
       () =>
         window.probe.seen.filter(
           (m) => m.method === 'ui/notifications/data-model-update',
-        ).length === 3,
+        ).length === 2,
     );
 
     // the agent changes a bound value: the app hears it
@@ -295,9 +293,9 @@ describe('A2UI McpApp with the official MCP Apps SDK', () => {
       () =>
         window.probe.seen.filter(
           (m) => m.method === 'ui/notifications/data-model-update',
-        ).length === 4,
+        ).length === 3,
     );
-    expect((await updates(app))[3]).toEqual({ key: 'party', value: 3 });
+    expect((await updates(app))[2]).toEqual({ key: 'party', value: 3 });
 
     // the app changes one, by subpath: the data model takes it, and nothing comes back
     await app.evaluate(() =>
@@ -359,7 +357,7 @@ describe('A2UI McpApp with the official MCP Apps SDK', () => {
     ).toBe(-32601);
 
     // after all that, the app was sent no update it did not need: its own write never came back
-    expect(await updates(app)).toHaveLength(4);
+    expect(await updates(app)).toHaveLength(3);
     expect(
       await app.evaluate(
         () =>

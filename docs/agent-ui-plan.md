@@ -116,10 +116,11 @@ MCP client becomes an A2UI action named after the tool, `ui/message` an `a2ui.mc
 
 As built: `defineA2uiSurface({ mcpApp: { proxy } })` draws it and declares the MCP catalog. The
 component is a bridge element hosting the host's own `<mcp-app>` in its shadow root, so `sdui` takes
-no dependency on core; core gained `ui/update-model-context`, `handler.extension` for an extension's
-`ui/*` methods, and `notify()`. A tool call goes to the surface's `callTool` when it has one. The
+no dependency on core; core gained `ui/update-model-context`, `handler.extension.notification` for an extension's
+`ui/*` notifications, and `notify()`. A tool call goes to the surface's `callTool` when it has one. The
 reserved `data.paths` keys map to the protocol's tool input, tool result and model context, as the
-reference renderer does. An `McpApp`'s literal `htmlContent` may run to 1.9M characters, past the
+reference renderer does. The host narrows the agent's `csp` with `allowedDomains`, and an app's
+actions and writes are rate limited. An `McpApp`'s literal `htmlContent` may run to 1.9M characters, past the
 100,000-character string limit, since a real app is a bundle. Cut: `allowedFunctions` and
 `ui/requests/function-call` (refused; this renderer runs none of the MCP catalog's functions), and
 those functions (`callMcpTool` and the rest). `e2e/a2ui-mcp-app.e2e.ts` runs it in Chromium around an

@@ -656,6 +656,7 @@ export function renderSurface(
           write: (next) => options.write(pointer, next),
         };
       },
+      // not a person's gesture: what the component raises does not count as one acting here
       send: (name, value) => sendAction(context, name, value),
       url: (name, use) =>
         checkUrl(

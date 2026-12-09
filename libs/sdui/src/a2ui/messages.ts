@@ -191,7 +191,8 @@ export const A2UI_LIMITS = Object.freeze({
   string: 100_000,
   /**
    * Characters in an `McpApp`'s literal `htmlContent`: an MCP App is one document, often a bundle,
-   * and it is never laid out in the page — it runs in the sandbox. Still within `messageChars`.
+   * and it is never laid out in the page — it runs in the sandbox. A message read as text is also
+   * held to `messageChars`; one handed over parsed is held to this, per app.
    */
   appHtml: 1_900_000,
   /** Characters in an id, a surface id, a component name, a catalog id. */
@@ -462,7 +463,13 @@ function checkComponents(raw: unknown, path: string, walk: Walk): void {
             pointer(at, key),
             walk,
           );
-        walk.values--;
+        if (--walk.values < 0)
+          fail(
+            'VALIDATION_FAILED',
+            `the message holds more than ${A2UI_LIMITS.values} values`,
+            pointer(at, key),
+            walk,
+          );
         continue;
       }
       checkValue(value, pointer(at, key), 1, walk, true);

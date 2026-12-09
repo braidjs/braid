@@ -659,14 +659,13 @@ before the handler sees it. `resources/read` reaches `handler.readResource` only
 `message` handler, and `ui/update-model-context` without an `updateModelContext` one. Browser
 features in `_meta.ui.permissions` are delegated only if listed in `grantedPermissions`.
 
-**Extensions.** A `ui/` method the host does not implement itself, such as A2UI's
-`ui/notifications/data-model-change`, goes to `handler.extension`: `notification(method, params)`
-takes notifications, and `request(method, params)` answers requests. To refuse a request in words
-the view may see, throw an `McpAppRefusal`; anything else thrown reaches the view as the host's
-failure, with no detail. Without the hook, requests are answered "method not found" and
-notifications are dropped. `view.notify(method, params)` sends an extension's notification once the
-view is initialized, in order with everything else. The protocol's own notifications have
-properties of their own and are refused there. `@braidlabs/sdui/web` builds A2UI's `McpApp` on these
+**Extensions.** A `ui/` notification the host does not read itself, such as A2UI's
+`ui/notifications/data-model-change`, goes to `handler.extension.notification(method, params)`, and
+is dropped without it. A request the host does not implement is answered "method not found".
+`view.notify(method, params)` sends an extension's notification once the view is initialized, in
+order with everything else; at most `MCP_APP_MAX_QUEUED` (256) wait for a view that has not
+initialized, past which it throws, and a removed or failed element drops them. The protocol's own
+notifications, the host's and the view's, are refused there. `@braidlabs/sdui/web` builds A2UI's `McpApp` on these
 ([sdui](./sdui.md#mcp-apps-inside-a-surface-mcpapp)).
 
 **What it is told.** The host context is presentation only — theme (the `theme` attribute, or the
