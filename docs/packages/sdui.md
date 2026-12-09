@@ -488,7 +488,33 @@ await surface.pushToolResult(result);
 - **The host keeps the reserved tools from its model.** They are app-only: a host that lists them to a model lets the model act as the user.
 - **One element per server, and per conversation.** The extension scopes surfaces to a (UI session, MCP server) pair; the element has one transport, so a host with several servers, or several conversations on one connection, gives each its own element.
 
-Not covered yet: `a2ui://` layout templates (`_meta["org.a2ui/ui"].resourceUri`, `resources/read` and its cache) and `resource_link` items; `callMcpTool` and `McpApp` from the MCP catalog; retrying an `input_required` call. `e2e/a2ui-mcp.e2e.ts` runs it in Chromium against the official SDK client and server, on 2026-07-28 and 2025-11-25.
+Not covered yet: `a2ui://` layout templates (`_meta["org.a2ui/ui"].resourceUri`, `resources/read` and its cache) and `resource_link` items; the MCP catalog's functions (`callMcpTool` and the rest); retrying an `input_required` call. `e2e/a2ui-mcp.e2e.ts` runs it in Chromium against the official SDK client and server, on 2026-07-28 and 2025-11-25.
+
+### MCP Apps inside a surface: `McpApp`
+
+A2UI's MCP catalog has one component, `McpApp`: an MCP App drawn as part of a surface. The element draws it when it is given somewhere to run the app:
+
+```ts
+import { defineMcpAppElement } from '@braidlabs/core/mcp-app';
+import { defineA2uiSurface } from '@braidlabs/sdui/web';
+
+defineMcpAppElement();
+defineA2uiSurface({ mcpApp: { proxy: 'https://sandbox.example.com/__braid/sandbox' } });
+```
+
+The element then declares the MCP catalog (`a2uiMcpCatalog`, `A2UI_MCP_CATALOG_ID`) beside the basic one. Each `McpApp` is hosted in core's `<mcp-app>`, on the sandbox origin `proxy` serves, under the policy its `csp` declares and with only the `permissions` the host lists in `mcpApp.grantedPermissions` (none by default). `sdui` does not import core: the host defines the element, and names its tag in `mcpApp.element` if it is not `mcp-app`.
+
+| The app does                                | The surface                                                                                                                                                      |
+| ------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| calls a tool in `allowedTools`              | calls it through `callTool` when that is set, returning the result to the app; otherwise sends an action named after the tool, with the arguments as its context |
+| calls any other tool                        | refuses it                                                                                                                                                       |
+| sends `ui/message`                          | sends an `a2ui.mcpAppMessage` action                                                                                                                             |
+| opens a link                                | opens http(s) links only, in a new tab without an opener                                                                                                         |
+| changes a bound value (`data-model-change`) | writes it at that key's `data.paths` location, `subpath` included                                                                                                |
+| updates its model context                   | writes it at the `modelContext` location                                                                                                                         |
+| calls a function (`function-call`)          | refuses it: this renderer runs none of the MCP catalog's functions                                                                                               |
+
+Each `data.paths` value goes to the app as `ui/notifications/data-model-update` when it starts, and again whenever it changes. A change the app made itself is not sent back, so there is no echo. `toolInput` and `toolResult` also go as the protocol's own tool input and result, so an app written against `@modelcontextprotocol/ext-apps` works unchanged. A write never goes through `__proto__`, `constructor` or `prototype`, and stays within `MCP_APP_LIMITS`. A literal `htmlContent`, with `url_encoded:` decoded, may run to 1.9M characters, past the usual string limit: an app is one document, often a bundle, and it runs in the sandbox, not the page. Changing the HTML, `csp`, `permissions` or `allowedTools` starts the app again. `e2e/a2ui-mcp-app.e2e.ts` runs this in Chromium, around an app built with the official SDK.
 
 [`examples/helpdesk`](https://github.com/braidjs/braid/tree/main/examples/helpdesk) is a whole app around it: a vendor's MCP server through the gateway, its A2UI in the app's own styles, and an MCP App from the same server whose tool call updates the surface.
 

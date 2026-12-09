@@ -626,8 +626,8 @@ defineMcpAppElement();
 const view = document.createElement('mcp-app');
 view.proxy = 'https://sandbox.example.com/__braid/sandbox';
 view.resource = { uri, html: contents.text, meta: contents._meta?.ui }; // from resources/read
-view.tools = tools;                       // from tools/list
-view.tool = calledTool;                   // the tool whose call this view shows
+view.tools = tools; // from tools/list
+view.tool = calledTool; // the tool whose call this view shows
 view.handler = {
   callTool: (params) => client.callTool(params),
   openLink: (url) => window.open(url, '_blank', 'noopener'),
@@ -656,8 +656,18 @@ handler's own error messages are not passed to the view.
 `_meta.ui.visibility` includes `app` (and, if set, in `allowedTools`); anything else is refused
 before the handler sees it. `resources/read` reaches `handler.readResource` only for URIs in
 `allowedResources`. `ui/open-link` accepts http(s) URLs only. `ui/message` is refused without a
-`message` handler. Browser features in `_meta.ui.permissions` are delegated only if listed in
-`grantedPermissions`.
+`message` handler, and `ui/update-model-context` without an `updateModelContext` one. Browser
+features in `_meta.ui.permissions` are delegated only if listed in `grantedPermissions`.
+
+**Extensions.** A `ui/` method the host does not implement itself, such as A2UI's
+`ui/notifications/data-model-change`, goes to `handler.extension`: `notification(method, params)`
+takes notifications, and `request(method, params)` answers requests. To refuse a request in words
+the view may see, throw an `McpAppRefusal`; anything else thrown reaches the view as the host's
+failure, with no detail. Without the hook, requests are answered "method not found" and
+notifications are dropped. `view.notify(method, params)` sends an extension's notification once the
+view is initialized, in order with everything else. The protocol's own notifications have
+properties of their own and are refused there. `@braidlabs/sdui/web` builds A2UI's `McpApp` on these
+([sdui](./sdui.md#mcp-apps-inside-a-surface-mcpapp)).
 
 **What it is told.** The host context is presentation only — theme (the `theme` attribute, or the
 user's preference), locale (the `locale` attribute, the page's `lang`, or the browser's), time zone,
