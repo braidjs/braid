@@ -102,7 +102,11 @@ policy the browser drops unstamped inline content _silently_, which is the worst
 there is: the page renders, the slot layout rule is missing, and nothing anywhere logs it.
 
 So the gateway reads the nonce off your shell's own `Content-Security-Policy` response header and
-stamps what it injects. Nothing to configure. It never mints a nonce of its own — one your policy
+stamps what it injects. Nothing to configure. Scripts and styles are resolved separately, through
+`script-src-elem`/`style-src-elem`, then `script-src`/`style-src`, then `default-src`, so a shell
+that uses a different nonce for each gets the right one on each. Several CSP headers are read as
+several policies; a tag can carry only one nonce, so if they name different nonces for the same
+type, at most one of them is satisfied and you should make them agree. It never mints a nonce of its own — one your policy
 does not list would not be trusted, and one reused across responses is not a nonce. A shell with no
 policy, or one built on hashes or `'unsafe-inline'`, gets unstamped markup, which is right in all
 three cases.
