@@ -330,7 +330,9 @@ Change kinds: `added`, `removed`, `moved`, `content` (with the changed paths), `
 
 ---
 
-## Interpreting payloads on the server: `@braidlabs/sdui/interpret`
+## Interpreting payloads on the server
+
+The `@braidlabs/sdui/interpret` entry.
 
 A client built against v1 of a contract that receives a v2 payload can cure it itself, with `@braidlabs/contract`'s `readResolving`. That puts a lens interpreter in every client. This entry moves the interpretation to the server, or to a gateway in front of it. The client names the version it was built for and receives that version, with the contract diff (what was lost, what was guessed) reported beside it.
 

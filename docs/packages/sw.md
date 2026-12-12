@@ -148,7 +148,7 @@ const response = await fetch('/__braid/frag/billing/api/invoice', { headers: { '
 response.headers.get('skew-lossy-paths'); // what v1 cannot carry
 ```
 
-The worker answers only what it claims, which is the Braid namespace, navigations and `braid.fetch`. So a page reaches a fragment's API through `/__braid/frag/<id>/`. The headers are described under [`@braidlabs/sdui/interpret`](./sdui.md#interpreting-payloads-on-the-server-braidlabssduiinterpret). `examples/sw-gateway`'s `/contract-diff.html` draws the result as a diff.
+The worker answers only what it claims, which is the Braid namespace, navigations and `braid.fetch`. So a page reaches a fragment's API through `/__braid/frag/<id>/`. The headers are described under [`@braidlabs/sdui/interpret`](./sdui.md#interpreting-payloads-on-the-server). `examples/sw-gateway`'s `/contract-diff.html` draws the result as a diff.
 
 The registry console can run against this too, including its editing views, with the registry
 API composed into the worker: see

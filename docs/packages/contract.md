@@ -51,7 +51,7 @@ Standard code-shipped migration chains cannot migrate **backward** from a future
 
 ### Reading with Dynamic Contract Resolution
 
-This cures the payload in the client. To keep the interpreter out of the client, let the server or gateway migrate instead: see [`@braidlabs/sdui/interpret`](./sdui.md#interpreting-payloads-on-the-server-braidlabssduiinterpret).
+This cures the payload in the client. To keep the interpreter out of the client, let the server or gateway migrate instead: see [`@braidlabs/sdui/interpret`](./sdui.md#interpreting-payloads-on-the-server).
 
 ```ts
 import { createContractResolver, wellKnownContractUrl } from '@braidlabs/contract';
