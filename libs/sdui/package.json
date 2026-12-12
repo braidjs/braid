@@ -31,6 +31,10 @@
       "types": "./src/web.d.ts",
       "default": "./src/web.js"
     },
+    "./interpret": {
+      "types": "./src/interpret.d.ts",
+      "default": "./src/interpret.js"
+    },
     "./package.json": "./package.json"
   },
   "peerDependencies": {
