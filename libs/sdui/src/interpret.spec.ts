@@ -1,6 +1,9 @@
 import { resolve } from 'node:path';
 import { build } from 'esbuild';
-import type { SkewContractDocument } from '@braidlabs/contract';
+import {
+  type SkewContractDocument,
+  contractFingerprint,
+} from '@braidlabs/contract';
 import { migrate } from './lib/migrate.js';
 import {
   SKEW_ACCEPT_CONTRACT_HEADER,
@@ -156,7 +159,13 @@ describe('createContractInterpreter', () => {
       'liquidity.tier',
     ]);
     expect(response.headers.get('vary')).toBe('skew-accept-contract');
-    expect(response.headers.get('etag')).toBe('W/"v2-1"');
+    // a validator of its own: the upstream never matches it, and it moves with the document
+    expect(response.headers.get('etag')).toBe(
+      `W/"v2-1.skew-${contractFingerprint(FUND)}-v1"`,
+    );
+    expect(response.headers.get('content-type')).toBe(
+      'application/json; charset=utf-8',
+    );
     expect(response.headers.get('content-length')).toBeNull();
     expect(response.headers.get('content-encoding')).toBeNull();
     expect(served.calls.map((call) => call.url)).toEqual([DOC_URL]);
@@ -188,16 +197,226 @@ describe('createContractInterpreter', () => {
     ).toEqual(['liquidity.tier']);
   });
 
-  it('caches the contract document across responses', async () => {
+  it('uses a cached document for its TTL, then revalidates it with its ETag', async () => {
     const served = serving(FUND);
-    const interpreter = createContractInterpreter({ fetch: served.fetch });
-    await interpreter.interpret(accepting('portfolio-fund; v=1'), upstream(V2));
-    await interpreter.interpret(accepting('portfolio-fund; v=1'), upstream(V2));
-    // the second load revalidates with the ETag instead of trusting a stale copy
+    let clock = 0;
+    const interpreter = createContractInterpreter({
+      fetch: served.fetch,
+      documentTtlMs: 1000,
+      now: () => clock,
+    });
+    const once = () =>
+      interpreter.interpret(accepting('portfolio-fund; v=1'), upstream(V2));
+
+    await once();
+    clock = 999;
+    await once();
+    expect(served.calls.length).toBe(1);
+
+    clock = 1000;
+    await once();
     expect(served.calls.length).toBe(2);
     expect(
       new Headers(served.calls[1]?.init?.headers).get('if-none-match'),
     ).toBe('"doc-1"');
+  });
+
+  it('keeps a bounded number of documents, keyed without the query', async () => {
+    const served = serving(FUND);
+    const interpreter = createContractInterpreter({
+      fetch: served.fetch,
+      maxDocuments: 1,
+    });
+    const naming = (ref: string) =>
+      interpreter.interpret(
+        accepting('portfolio-fund; v=1'),
+        upstream(V2, { 'skew-contract': `<${ref}>; v=2` }),
+      );
+
+    // a query cannot mint new cache entries, or new fetches
+    await naming('/.well-known/skew/contracts/portfolio-fund?n=1');
+    await naming('/.well-known/skew/contracts/portfolio-fund?n=2');
+    expect(served.calls.map((call) => call.url)).toEqual([DOC_URL]);
+
+    // a second document evicts the first
+    await naming('/contracts/v2/portfolio-fund');
+    await naming('/.well-known/skew/contracts/portfolio-fund');
+    expect(served.calls.length).toBe(3);
+  });
+
+  it('never takes the origin from the request, whose host the client chose', async () => {
+    const served = serving(FUND);
+    const interpreter = createContractInterpreter({ fetch: served.fetch });
+    // an in-process app's response: no URL of its own
+    const inProcess = new Response(JSON.stringify(V2), {
+      headers: {
+        'content-type': 'application/json',
+        'skew-contract': '</.well-known/skew/contracts/portfolio-fund>; v=2',
+      },
+    });
+
+    const response = await interpreter.interpret(
+      new Request('http://10.0.0.5:8080/api/funds/1', {
+        headers: { [SKEW_ACCEPT_CONTRACT_HEADER]: 'portfolio-fund; v=1' },
+      }),
+      inProcess,
+    );
+
+    expect(response.headers.get('skew-contract-error')).toBe('no-origin');
+    expect(await response.json()).toEqual(V2);
+    expect(served.calls).toEqual([]);
+  });
+
+  it('uses the configured documentOrigin for responses that cannot say', async () => {
+    const served = serving(FUND);
+    const interpreter = createContractInterpreter({
+      fetch: served.fetch,
+      documentOrigin: ORIGIN,
+    });
+    const inProcess = new Response(JSON.stringify(V2), {
+      headers: {
+        'content-type': 'application/json',
+        'skew-contract': 'portfolio-fund; v=2',
+      },
+    });
+
+    const response = await interpreter.interpret(
+      new Request('http://attacker.example/api/funds/1', {
+        headers: { [SKEW_ACCEPT_CONTRACT_HEADER]: 'portfolio-fund; v=1' },
+      }),
+      inProcess,
+    );
+
+    expect(await response.json()).toEqual({ name: 'Growth Fund' });
+    expect(served.calls.map((call) => call.url)).toEqual([DOC_URL]);
+  });
+
+  it('gives up on a document that does not arrive in time', async () => {
+    const hanging = (async (_input: RequestInfo | URL, init?: RequestInit) =>
+      new Promise<Response>((_resolve, reject) =>
+        init?.signal?.addEventListener('abort', () =>
+          reject(init.signal?.reason),
+        ),
+      )) as typeof fetch;
+    const interpreter = createContractInterpreter({
+      fetch: hanging,
+      documentTimeoutMs: 20,
+    });
+
+    const response = await interpreter.interpret(
+      accepting('portfolio-fund; v=1'),
+      upstream(V2),
+    );
+
+    expect(response.headers.get('skew-contract-error')).toBe('unreachable');
+    expect(await response.json()).toEqual(V2);
+  });
+
+  it('refuses a document larger than maxDocumentBytes', async () => {
+    const interpreter = createContractInterpreter({
+      fetch: serving(FUND).fetch,
+      maxDocumentBytes: 32,
+    });
+
+    const response = await interpreter.interpret(
+      accepting('portfolio-fund; v=1'),
+      upstream(V2),
+    );
+
+    expect(response.headers.get('skew-contract-error')).toBe('unreachable');
+  });
+
+  it('refuses a migration across more versions than maxVersionDistance', async () => {
+    const served = serving(FUND);
+    const interpreter = createContractInterpreter({
+      fetch: served.fetch,
+      maxVersionDistance: 0,
+    });
+
+    const response = await interpreter.interpret(
+      accepting('portfolio-fund; v=1'),
+      upstream(V2),
+    );
+
+    expect(response.headers.get('skew-contract-error')).toBe('range');
+    expect(served.calls).toEqual([]);
+  });
+
+  it('drops the upstream contract label from a 304 for another version, so a stored migration keeps its own', async () => {
+    const interpreter = createContractInterpreter({
+      fetch: serving(FUND).fetch,
+    });
+    const notModified = new Response(null, {
+      status: 304,
+      headers: {
+        'skew-contract': '</.well-known/skew/contracts/portfolio-fund>; v=2',
+        etag: '"v2-1"',
+      },
+    });
+
+    const response = await interpreter.interpret(
+      accepting('portfolio-fund; v=1'),
+      notModified,
+    );
+
+    expect(response.status).toBe(304);
+    expect(response.headers.get('skew-contract')).toBeNull();
+    expect(response.headers.get('vary')).toBe('skew-accept-contract');
+  });
+
+  it('drops last-modified from a migrated response', async () => {
+    const interpreter = createContractInterpreter({
+      fetch: serving(FUND).fetch,
+    });
+
+    const response = await interpreter.interpret(
+      accepting('portfolio-fund; v=1'),
+      upstream(V2, { 'last-modified': 'Mon, 10 Mar 2025 23:55:13 GMT' }),
+    );
+
+    expect(response.headers.get('skew-downgraded-from')).toBe('2');
+    expect(response.headers.get('last-modified')).toBeNull();
+  });
+
+  it('leaves JSON in another charset alone', async () => {
+    const served = serving(FUND);
+    const interpreter = createContractInterpreter({ fetch: served.fetch });
+
+    const response = await interpreter.interpret(
+      accepting('portfolio-fund; v=1'),
+      upstream(V2, { 'content-type': 'application/json; charset=utf-16' }),
+    );
+
+    expect(response.headers.get('skew-downgraded-from')).toBeNull();
+    expect(served.calls).toEqual([]);
+  });
+
+  it('answers 502 when the upstream body fails while it is read', async () => {
+    const broken = new Response(
+      new ReadableStream({
+        pull(controller) {
+          controller.error(new Error('connection reset'));
+        },
+      }),
+      {
+        headers: {
+          'content-type': 'application/json',
+          'skew-contract': 'portfolio-fund; v=2',
+        },
+      },
+    );
+    Object.defineProperty(broken, 'url', { value: `${ORIGIN}/api/funds/1` });
+    const interpreter = createContractInterpreter({
+      fetch: serving(FUND).fetch,
+    });
+
+    const response = await interpreter.interpret(
+      accepting('portfolio-fund; v=1'),
+      broken,
+    );
+
+    expect(response.status).toBe(502);
+    expect(response.headers.get('skew-contract-error')).toBe('upstream');
   });
 
   it('leaves the bytes alone when the request names no contract, and still varies', async () => {
@@ -465,6 +684,14 @@ describe('header helpers', () => {
         'portfolio-fund',
       ),
     ).toBe(1);
+    // a comma or a `;v=` inside a URL is part of the URL
+    expect(
+      acceptedVersion(
+        '</a,b;v=9/portfolio-fund>; v=2, user-account; v=3',
+        'portfolio-fund',
+      ),
+    ).toBe(2);
+    expect(acceptedVersion('portfolio-fund', 'portfolio-fund')).toBeNull();
   });
 
   it('round-trips paths holding commas and non-ASCII keys', () => {

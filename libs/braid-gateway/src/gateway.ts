@@ -482,7 +482,7 @@ export interface BraidGateway {
    * {@link GatewayOptions.contracts} when that is set, otherwise unchanged. A binding that reads
    * the app's response calls it on every response it passes through.
    */
-  interpretContract(request: Request, response: Response): Promise<Response>;
+  interpretContract?(request: Request, response: Response): Promise<Response>;
 
   /**
    * Resolves a websocket upgrade addressed to a fragment.
@@ -1112,8 +1112,11 @@ export function createGateway(options: GatewayOptions): BraidGateway {
       return forwarded;
     }
     // A fragment's API answers in its own contract versions; the client may be built for others.
-    // The endpoint's URL goes along, because the rebuilt response no longer carries it.
-    return contracts ? contracts.interpret(request, forwarded, result.fragmentRequestUrl.href) : forwarded;
+    // A string endpoint's URL goes along, because the rebuilt response no longer carries it. A
+    // function endpoint's request URL is the gateway's own, built from the client's Host header,
+    // so it vouches for nothing: the interpreter's `documentOrigin` decides, or nothing does.
+    if (!contracts) return forwarded;
+    return contracts.interpret(request, forwarded, typeof fragment.endpoint === 'string' ? result.fragmentRequestUrl.href : undefined);
   }
 
   /**
@@ -1934,7 +1937,7 @@ export function toFetchHandler(
  * past the contract interpreter when there is one.
  */
 async function passThrough(gateway: BraidGateway, request: Request, response: Response): Promise<Response> {
-  const interpreted = await gateway.interpretContract(request, response);
+  const interpreted = gateway.interpretContract ? await gateway.interpretContract(request, response) : response;
   const headers = isOpaque(interpreted) ? null : gateway.pageHeaders(request);
   return headers ? withHeaders(interpreted, headers) : interpreted;
 }

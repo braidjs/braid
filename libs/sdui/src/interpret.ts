@@ -32,19 +32,19 @@
  */
 import {
   type SkewContractDocument,
-  createContractResolver,
+  contractFingerprint,
+  parseContractDocument,
   wellKnownContractPath,
 } from '@braidlabs/contract';
 import {
-  type SkewContractRef,
   SKEW_CONTRACT_HEADER,
   formatSkewContractHeader,
-  parseSkewContractHeader,
 } from '@braidlabs/skew';
 import {
   type CodeSteps,
   type MigrateOptions,
   type MigrateResult,
+  type MigrationAllowance,
   migrate,
 } from './lib/migrate.js';
 
@@ -94,30 +94,59 @@ export function interpretPayload(
 export type ContractInterpretationError =
   /** A step cannot run in this direction: not invertible, or a `code` step with no implementation. */
   | 'gap'
-  /** A step failed on this payload, or what it lost could not be measured. */
+  /** A step failed on this payload, what it lost could not be measured, or it outgrew its budget. */
   | 'threw'
-  /** The client or the payload named a version the contract document does not cover. */
+  /**
+   * The client or the payload named a version the document does not cover, or two versions
+   * further apart than {@link ContractInterpreterOptions.maxVersionDistance}.
+   */
   | 'range'
-  /** The contract document could not be fetched or did not parse. */
+  /** The contract document could not be fetched in time, was too large, or did not parse. */
   | 'unreachable'
   /** The contract document is on another origin than the response. It is never fetched. */
   | 'cross-origin'
+  /**
+   * Nothing says which origin the response came from — an in-process app's response has no URL —
+   * and no {@link ContractInterpreterOptions.documentOrigin} is set. The request's own URL is never
+   * used: its host is whatever the client sent.
+   */
+  | 'no-origin'
   /** The document fetched is for another contract than the one named. */
   | 'name-mismatch'
   /** The body is larger than {@link ContractInterpreterOptions.maxBodyBytes}. */
   | 'too-large'
-  /** The body is not JSON. */
-  | 'not-json';
+  /** The body is not UTF-8 JSON. */
+  | 'not-json'
+  /** The upstream's body failed while it was being read. Answered with a 502. */
+  | 'upstream';
 
 export interface ContractInterpreterOptions {
   /** Fetches contract documents. Defaults to the global `fetch`. Redirects are refused. */
   readonly fetch?: typeof fetch;
+  /**
+   * The origin contract documents are fetched from when a response cannot say where it came from:
+   * an app answering in process, or a fragment whose endpoint is a function. Configuration, never
+   * the request: `https://api.example.com`.
+   */
+  readonly documentOrigin?: string;
   /** Implementations for named `code` steps, by contract name. Without one, that step is a gap. */
   readonly codeSteps?: Readonly<Record<string, CodeSteps>>;
   /** The largest body read for migration, in bytes. Larger ones pass through. Default 1 MiB. */
   readonly maxBodyBytes?: number;
   /** The longest `skew-lossy-paths` or `skew-derived-paths` value. Default 4096 characters. */
   readonly maxPathsHeaderLength?: number;
+  /** The most versions one migration may cross. The client chooses the distance. Default 16. */
+  readonly maxVersionDistance?: number;
+  /** How long a contract document fetch may take, in milliseconds. Default 2000. */
+  readonly documentTimeoutMs?: number;
+  /** The largest contract document read, in bytes. Default 256 KiB. */
+  readonly maxDocumentBytes?: number;
+  /** How long a fetched document is used before it is revalidated, in milliseconds. Default 60 s. */
+  readonly documentTtlMs?: number;
+  /** How many contract documents are kept. The least recently used go first. Default 128. */
+  readonly maxDocuments?: number;
+  /** The clock the document cache reads. For tests. */
+  readonly now?: () => number;
 }
 
 /**
@@ -130,7 +159,8 @@ export interface ContractInterpreter {
    * different versions; otherwise the same response, with `vary` set when it carries a contract.
    *
    * @param upstream the URL the response came from, when `response.url` cannot say (a response
-   *                 the caller rebuilt). Contract documents are fetched from its origin only.
+   *                 the caller rebuilt). Contract documents are fetched from its origin only. Pass
+   *                 only a URL the host chose, never one built from the request.
    */
   interpret(
     request: Request,
@@ -141,16 +171,21 @@ export interface ContractInterpreter {
 
 const DEFAULT_MAX_BODY_BYTES = 1024 * 1024;
 const DEFAULT_MAX_PATHS_HEADER_LENGTH = 4096;
+const DEFAULT_MAX_VERSION_DISTANCE = 16;
+const DEFAULT_DOCUMENT_TIMEOUT_MS = 2000;
+const DEFAULT_MAX_DOCUMENT_BYTES = 256 * 1024;
+const DEFAULT_DOCUMENT_TTL_MS = 60_000;
+const DEFAULT_MAX_DOCUMENTS = 128;
 
 /**
  * An interpreter for a gateway or server: migrates JSON responses that carry a `skew-contract`
  * header to the version the request's `skew-accept-contract` header names.
  *
  * Contract documents are fetched from the response's own origin only — the URL its
- * `skew-contract` header links, or the well-known path for the name it gives — and cached with
- * their ETags. A response that cannot be migrated is passed through byte for byte, with
- * `skew-contract-error` saying why, so a client that still carries its own resolver can fall back
- * to it.
+ * `skew-contract` header links, or the well-known path for the name it gives — with a timeout and
+ * a size limit, and kept in a small cache that revalidates with their ETags. A response that cannot
+ * be migrated is passed through byte for byte, with `skew-contract-error` saying why, so a client
+ * that still carries its own resolver can fall back to it.
  */
 export function createContractInterpreter(
   options: ContractInterpreterOptions = {},
@@ -158,13 +193,13 @@ export function createContractInterpreter(
   const maxBodyBytes = options.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES;
   const maxPathsHeaderLength =
     options.maxPathsHeaderLength ?? DEFAULT_MAX_PATHS_HEADER_LENGTH;
-  const baseFetch: typeof fetch =
-    options.fetch ?? ((input, init) => fetch(input, init));
-  // A same-origin document URL must stay same-origin: a redirect could take it anywhere.
-  const resolver = createContractResolver({
-    fetchImpl: (input, init) =>
-      baseFetch(input, { ...init, redirect: 'error' }),
-  });
+  const maxVersionDistance =
+    options.maxVersionDistance ?? DEFAULT_MAX_VERSION_DISTANCE;
+  const documents = documentCache(options);
+  const configuredOrigin =
+    options.documentOrigin !== undefined
+      ? new URL(options.documentOrigin).origin
+      : undefined;
 
   return {
     async interpret(request, response, upstream) {
@@ -176,46 +211,66 @@ export function createContractInterpreter(
       )
         return response;
 
-      const sent = parseSkewContractHeader(carried);
-      const name = contractName(sent);
-      const accepted = name
-        ? acceptedVersion(
-            request.headers.get(SKEW_ACCEPT_CONTRACT_HEADER),
-            name,
-          )
-        : null;
+      const sent = parseContractRef(carried);
+      const name = sent && refName(sent);
+      const accepted =
+        sent && name
+          ? acceptedVersion(
+              request.headers.get(SKEW_ACCEPT_CONTRACT_HEADER),
+              name,
+            )
+          : null;
+      const differs = sent !== null && accepted !== null && accepted !== sent.v;
+
+      // A 304 freshens what the client stored. When that is a migrated copy, the upstream's
+      // label would relabel it as the version it was migrated from.
+      if (differs && response.status === 304) {
+        const copy = varied(response);
+        copy.headers.delete(SKEW_CONTRACT_HEADER);
+        return copy;
+      }
 
       const migratable =
-        name !== null &&
-        sent.v !== undefined &&
-        accepted !== null &&
-        accepted !== sent.v &&
+        differs &&
         request.method !== 'HEAD' &&
         response.ok &&
         response.status !== 204 &&
         response.status !== 206 &&
         response.body !== null &&
-        isJson(response.headers.get('content-type'));
-      if (!migratable) return varied(response);
+        isUtf8Json(response.headers.get('content-type'));
+      if (!migratable || !sent || !name || accepted === null)
+        return varied(response);
 
-      const from = sent.v as number;
+      const from = sent.v;
       const fail = (
         bytes: Uint8Array | null,
         reason: ContractInterpretationError,
         rest?: ReadableStream<Uint8Array> | null,
       ): Response => withError(response, bytes, reason, rest);
 
-      const read = await readCapped(response, maxBodyBytes);
+      let read: CappedRead;
+      try {
+        read = await readCapped(response, maxBodyBytes);
+      } catch {
+        return upstreamFailed(response);
+      }
       if (!read.complete) return fail(read.bytes, 'too-large', read.rest);
 
       let payload: unknown;
       try {
-        payload = JSON.parse(new TextDecoder().decode(read.bytes));
+        payload = JSON.parse(
+          new TextDecoder('utf-8', { fatal: true }).decode(read.bytes),
+        );
       } catch {
         return fail(read.bytes, 'not-json');
       }
 
-      const base = upstream || response.url || request.url;
+      if (Math.abs(accepted - from) > maxVersionDistance)
+        return fail(read.bytes, 'range');
+
+      // Never the request's URL: its host is the client's to choose.
+      const base = upstream || response.url || configuredOrigin;
+      if (!base) return fail(read.bytes, 'no-origin');
       let documentUrl: URL;
       try {
         documentUrl = new URL(sent.url ?? wellKnownContractPath(name), base);
@@ -225,16 +280,13 @@ export function createContractInterpreter(
       if (documentUrl.origin !== new URL(base).origin)
         return fail(read.bytes, 'cross-origin');
 
-      let doc: SkewContractDocument;
-      try {
-        doc = await resolver.resolve(documentUrl.href);
-      } catch {
-        return fail(read.bytes, 'unreachable');
-      }
-      if (doc.name !== name) return fail(read.bytes, 'name-mismatch');
+      const loaded = await documents.load(documentUrl);
+      if (!loaded) return fail(read.bytes, 'unreachable');
+      if (loaded.doc.name !== name) return fail(read.bytes, 'name-mismatch');
 
-      const result = migrate(doc, payload, from, accepted, {
+      const result = migrate(loaded.doc, payload, from, accepted, {
         codeSteps: options.codeSteps?.[name],
+        allowance: allowanceFor(maxBodyBytes),
       });
       if (!result.ok) return fail(read.bytes, result.reason);
 
@@ -242,11 +294,26 @@ export function createContractInterpreter(
       headers.delete('content-length');
       headers.delete('content-encoding');
       headers.delete('content-md5');
+      headers.set(
+        'content-type',
+        `${essenceOf(headers.get('content-type'))}; charset=utf-8`,
+      );
+      // A migrated body depends on the document as much as on the upstream's bytes, so it gets a
+      // validator of its own: one the upstream never matches, and that changes with the document.
+      // Last-Modified would let the upstream answer 304 for a migration it knows nothing about.
+      headers.delete('last-modified');
       const etag = headers.get('etag');
-      if (etag && !etag.startsWith('W/')) headers.set('etag', `W/${etag}`);
+      if (etag)
+        headers.set(
+          'etag',
+          `W/"${opaqueTag(etag)}.skew-${loaded.fingerprint}-v${accepted}"`,
+        );
       headers.set(
         SKEW_CONTRACT_HEADER,
-        formatSkewContractHeader({ ...sent, v: accepted }),
+        formatSkewContractHeader({
+          ...(sent.url !== undefined ? { url: sent.url } : { name }),
+          v: accepted,
+        }),
       );
       headers.set(
         accepted < from
@@ -277,6 +344,118 @@ export function createContractInterpreter(
 }
 
 /**
+ * What one migration may produce, down and back up to measure the loss: a few times a body at the
+ * size limit. `MIGRATION_ALLOWANCE` is sized for a whole screen projection, far more than one
+ * response a client asked for should cost.
+ */
+function allowanceFor(maxBodyBytes: number): MigrationAllowance {
+  return {
+    values: maxBodyBytes * 2,
+    characters: maxBodyBytes * 8,
+    paths: maxBodyBytes * 64,
+  };
+}
+
+interface LoadedDocument {
+  readonly doc: SkewContractDocument;
+  readonly fingerprint: string;
+}
+
+interface CachedDocument extends LoadedDocument {
+  readonly etag: string | null;
+  readonly fetchedAt: number;
+}
+
+/**
+ * Contract documents by URL, query and fragment dropped: a bounded, least-recently-used cache, so a
+ * response cannot grow it by naming endless URLs. A document is used for its TTL, then revalidated
+ * with its ETag; when revalidation fails the copy in hand is used. Concurrent loads of one URL
+ * share a fetch.
+ */
+function documentCache(options: ContractInterpreterOptions) {
+  const baseFetch: typeof fetch =
+    options.fetch ?? ((input, init) => fetch(input, init));
+  const timeoutMs = options.documentTimeoutMs ?? DEFAULT_DOCUMENT_TIMEOUT_MS;
+  const maxBytes = options.maxDocumentBytes ?? DEFAULT_MAX_DOCUMENT_BYTES;
+  const ttlMs = options.documentTtlMs ?? DEFAULT_DOCUMENT_TTL_MS;
+  const maxDocuments = options.maxDocuments ?? DEFAULT_MAX_DOCUMENTS;
+  const now = options.now ?? Date.now;
+  const cache = new Map<string, CachedDocument>();
+  const inFlight = new Map<string, Promise<CachedDocument | null>>();
+
+  const remember = (key: string, entry: CachedDocument): void => {
+    cache.delete(key);
+    cache.set(key, entry);
+    while (cache.size > maxDocuments) {
+      const oldest = cache.keys().next().value;
+      if (oldest === undefined) break;
+      cache.delete(oldest);
+    }
+  };
+
+  async function fetchDocument(
+    url: string,
+    cached: CachedDocument | undefined,
+  ): Promise<CachedDocument | null> {
+    try {
+      const response = await baseFetch(url, {
+        headers: {
+          accept: 'application/json',
+          ...(cached?.etag ? { 'if-none-match': cached.etag } : {}),
+        },
+        // a same-origin document URL must stay same-origin: a redirect could take it anywhere
+        redirect: 'error',
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      if (response.status === 304 && cached)
+        return { ...cached, fetchedAt: now() };
+      if (!response.ok || !response.body) {
+        void response.body?.cancel().catch(ignore);
+        return cached ?? null;
+      }
+      const read = await readCapped(response, maxBytes);
+      if (!read.complete) {
+        void read.rest?.cancel().catch(ignore);
+        return cached ?? null;
+      }
+      const doc = parseContractDocument(
+        JSON.parse(new TextDecoder().decode(read.bytes)),
+      );
+      return {
+        doc,
+        fingerprint: contractFingerprint(doc),
+        etag: response.headers.get('etag'),
+        fetchedAt: now(),
+      };
+    } catch {
+      return cached ?? null;
+    }
+  }
+
+  return {
+    async load(url: URL): Promise<LoadedDocument | null> {
+      const key = `${url.origin}${url.pathname}`;
+      const cached = cache.get(key);
+      if (cached && now() - cached.fetchedAt < ttlMs) {
+        remember(key, cached);
+        return cached;
+      }
+      let pending = inFlight.get(key);
+      if (!pending) {
+        pending = fetchDocument(key, cached).finally(() =>
+          inFlight.delete(key),
+        );
+        inFlight.set(key, pending);
+      }
+      const loaded = await pending;
+      if (loaded) remember(key, loaded);
+      else cache.delete(key);
+      return loaded;
+    },
+  };
+}
+
+/**
  * Formats a `skew-lossy-paths` or `skew-derived-paths` value: each path percent-encoded, so a key
  * holding a comma or a non-ASCII character survives, and the list comma-separated.
  */
@@ -300,6 +479,55 @@ export function parsePathsHeader(value: string | null): string[] {
     });
 }
 
+/** A `skew-contract` reference with a version: a document URL or a bare name. */
+interface ContractRef {
+  readonly url?: string;
+  readonly name?: string;
+  readonly v: number;
+}
+
+/**
+ * Parses one `skew-contract` form: `name; v=2` or `<url>; v=2`. The version is read from the
+ * parameters after the name or URL only, never from inside the URL. Null without a version.
+ */
+function parseContractRef(value: string): ContractRef | null {
+  const trimmed = value.trim();
+  let subject: { url?: string; name?: string };
+  let params: string;
+  const linked = /^<([^>]*)>(.*)$/.exec(trimmed);
+  if (linked) {
+    subject = { url: linked[1] ?? '' };
+    params = linked[2] ?? '';
+  } else {
+    const at = trimmed.indexOf(';');
+    const name = (at === -1 ? trimmed : trimmed.slice(0, at)).trim();
+    if (!name || /^\d+$/.test(name)) return null;
+    subject = { name };
+    params = at === -1 ? '' : trimmed.slice(at);
+  }
+  const version = /(?:^|;)\s*v\s*=\s*(\d+)\s*(?=;|$)/.exec(params.trim());
+  if (!version?.[1]) return null;
+  return { ...subject, v: Number(version[1]) };
+}
+
+/** Splits a header list on commas outside `<…>`, so a document URL may hold one. */
+function splitList(header: string): string[] {
+  const entries: string[] = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < header.length; i++) {
+    const c = header[i];
+    if (c === '<') depth++;
+    else if (c === '>') depth = Math.max(0, depth - 1);
+    else if (c === ',' && depth === 0) {
+      entries.push(header.slice(start, i));
+      start = i + 1;
+    }
+  }
+  entries.push(header.slice(start));
+  return entries;
+}
+
 /**
  * The version a `skew-accept-contract` value accepts for `name`. The value is a comma-separated
  * list of `skew-contract` forms: `portfolio-fund; v=1, user-account; v=3`.
@@ -309,15 +537,19 @@ export function acceptedVersion(
   name: string,
 ): number | null {
   if (!header) return null;
-  for (const entry of header.split(',')) {
-    const ref = parseSkewContractHeader(entry);
-    if (ref.v !== undefined && contractName(ref) === name) return ref.v;
+  for (const entry of splitList(header)) {
+    const ref = parseContractRef(entry);
+    if (ref && refName(ref) === name) return ref.v;
   }
   return null;
 }
 
-/** The contract a reference names: its bare name, or the last segment of its document URL. */
-function contractName(ref: SkewContractRef): string | null {
+/**
+ * The contract a reference names: its bare name, or the last segment of its document URL. A
+ * document URL should end in the contract's name, as the well-known path does: `…/invoice`, not
+ * `…/invoice.json`.
+ */
+function refName(ref: { url?: string; name?: string }): string | null {
   if (ref.name) return ref.name;
   if (!ref.url) return null;
   const path = ref.url.split(/[?#]/)[0] ?? '';
@@ -329,10 +561,44 @@ function contractName(ref: SkewContractRef): string | null {
   }
 }
 
-function isJson(contentType: string | null): boolean {
-  if (!contentType) return false;
-  const essence = contentType.split(';')[0]?.trim().toLowerCase() ?? '';
-  return essence === 'application/json' || essence.endsWith('+json');
+/** For a cancel whose failure changes nothing: the stream is being dropped either way. */
+function ignore(): void {
+  return undefined;
+}
+
+function essenceOf(contentType: string | null): string {
+  return contentType?.split(';')[0]?.trim().toLowerCase() ?? '';
+}
+
+/** JSON, in UTF-8: the only charset JSON may be exchanged in (RFC 8259 §8.1). */
+function isUtf8Json(contentType: string | null): boolean {
+  const essence = essenceOf(contentType);
+  if (essence !== 'application/json' && !essence.endsWith('+json'))
+    return false;
+  const charset = /;\s*charset\s*=\s*"?([^";\s]+)/i.exec(
+    contentType ?? '',
+  )?.[1];
+  return charset === undefined || charset.toLowerCase() === 'utf-8';
+}
+
+/** The opaque part of an entity tag: `abc` of `"abc"` or `W/"abc"`. */
+function opaqueTag(etag: string): string {
+  return etag.replace(/^W\//, '').replace(/^"|"$/g, '').replace(/"/g, '');
+}
+
+/** The upstream's body failed partway: the gateway's answer for a broken upstream. */
+function upstreamFailed(response: Response): Response {
+  const headers = new Headers({
+    'content-type': 'text/plain; charset=utf-8',
+    'cache-control': 'no-store',
+    [SKEW_CONTRACT_ERROR_HEADER]: 'upstream',
+  });
+  appendVary(headers);
+  void response.body?.cancel().catch(ignore);
+  return new Response('the upstream response failed while it was read', {
+    status: 502,
+    headers,
+  });
 }
 
 function pathsHeader(

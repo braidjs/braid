@@ -128,7 +128,7 @@ describe('contracts: the Node gateway interprets fragment payloads', () => {
       'liquidity.tier',
     ]);
     expect(response.headers.get('vary')).toContain('skew-accept-contract');
-    expect(response.headers.get('etag')).toBe('W/"fund-v2"');
+    expect(response.headers.get('etag')).toMatch(/^W\/"fund-v2\.skew-[0-9a-f]+-v1"$/);
     // fetched from the fragment's own origin, by the gateway
     expect(api.hits).toContain('/.well-known/skew/contracts/portfolio-fund');
   });
@@ -221,6 +221,47 @@ describe('contracts: the Node gateway interprets fragment payloads', () => {
 
     expect(await response!.text()).toBe(V2_BYTES);
     expect(response!.headers.get('vary')).toBeNull();
+  });
+});
+
+describe('contracts: where the document comes from', () => {
+  /** A function endpoint, answering v2 in process: its response has no URL of its own. */
+  const inProcess = (async () =>
+    new Response(V2_BYTES, {
+      headers: { 'content-type': 'application/json', 'skew-contract': '</.well-known/skew/contracts/portfolio-fund>; v=2' },
+    })) as unknown as typeof fetch;
+
+  it('never fetches from the origin the client put in the Host header', async () => {
+    const fetched: string[] = [];
+    const gateway = createGateway({
+      registry: [{ id: 'funds', endpoint: inProcess }],
+      contracts: createContractInterpreter({
+        fetch: (async (input: RequestInfo | URL) => {
+          fetched.push(String(input));
+          return Response.json(FUND);
+        }) as typeof fetch,
+      }),
+    });
+
+    // what toNodeMiddleware builds from `Host: 10.0.0.5:8080`
+    const response = await gateway.handle(new Request('http://10.0.0.5:8080/__braid/frag/funds/api/fund', accepting(1)));
+
+    expect(fetched).toEqual([]);
+    expect(response!.headers.get('skew-contract-error')).toBe('no-origin');
+    expect(await response!.text()).toBe(V2_BYTES);
+  });
+
+  it('uses the documentOrigin the host configured for a function endpoint', async () => {
+    const api = await fundApi();
+    const gateway = createGateway({
+      registry: [{ id: 'funds', endpoint: inProcess }],
+      contracts: createContractInterpreter({ documentOrigin: api.origin }),
+    });
+
+    const response = await gateway.handle(new Request('http://attacker.example/__braid/frag/funds/api/fund', accepting(1)));
+
+    expect(await response!.json()).toEqual({ name: 'Growth Fund' });
+    expect(api.hits).toEqual(['/.well-known/skew/contracts/portfolio-fund']);
   });
 });
 
