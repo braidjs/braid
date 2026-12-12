@@ -8,11 +8,23 @@ export default defineConfig({
     alias: [
       {
         find: '@braidlabs/gateway',
-        replacement: resolve(import.meta.dirname, '../braid-gateway/src/index.ts'),
+        replacement: resolve(
+          import.meta.dirname,
+          '../braid-gateway/src/index.ts',
+        ),
       },
       {
         find: '@braidlabs/skew',
         replacement: resolve(import.meta.dirname, '../skew/src/index.ts'),
+      },
+      // test-only: contracts.spec.ts runs the real interpreter; the package imports neither
+      {
+        find: '@braidlabs/sdui/interpret',
+        replacement: resolve(import.meta.dirname, '../sdui/src/interpret.ts'),
+      },
+      {
+        find: '@braidlabs/contract',
+        replacement: resolve(import.meta.dirname, '../contract/src/index.ts'),
       },
       {
         find: '@braidlabs/data',
