@@ -307,6 +307,31 @@ describe('createContractInterpreter', () => {
     expect(await response.text()).toBe(body);
   });
 
+  it('takes the origin from `upstream` when the response was rebuilt and lost its url', async () => {
+    const served = serving(FUND);
+    const interpreter = createContractInterpreter({ fetch: served.fetch });
+    const rebuilt = new Response(JSON.stringify(V2), {
+      headers: {
+        'content-type': 'application/json',
+        'skew-contract': '</.well-known/skew/contracts/portfolio-fund>; v=2',
+      },
+    });
+
+    const response = await interpreter.interpret(
+      new Request(
+        'https://gateway.example.test/__braid/frag/funds/api/funds/1',
+        {
+          headers: { [SKEW_ACCEPT_CONTRACT_HEADER]: 'portfolio-fund; v=1' },
+        },
+      ),
+      rebuilt,
+      `${ORIGIN}/api/funds/1`,
+    );
+
+    expect(await response.json()).toEqual({ name: 'Growth Fund' });
+    expect(served.calls.map((call) => call.url)).toEqual([DOC_URL]);
+  });
+
   it('resolves a bare contract name to the well-known path on the response origin', async () => {
     const served = serving(FUND);
     const interpreter = createContractInterpreter({ fetch: served.fetch });

@@ -128,8 +128,15 @@ export interface ContractInterpreter {
   /**
    * The response, migrated to the version `request` accepts when both name the same contract at
    * different versions; otherwise the same response, with `vary` set when it carries a contract.
+   *
+   * @param upstream the URL the response came from, when `response.url` cannot say (a response
+   *                 the caller rebuilt). Contract documents are fetched from its origin only.
    */
-  interpret(request: Request, response: Response): Promise<Response>;
+  interpret(
+    request: Request,
+    response: Response,
+    upstream?: string,
+  ): Promise<Response>;
 }
 
 const DEFAULT_MAX_BODY_BYTES = 1024 * 1024;
@@ -160,7 +167,7 @@ export function createContractInterpreter(
   });
 
   return {
-    async interpret(request, response) {
+    async interpret(request, response, upstream) {
       const carried = response.headers.get(SKEW_CONTRACT_HEADER);
       if (
         !carried ||
@@ -208,7 +215,7 @@ export function createContractInterpreter(
         return fail(read.bytes, 'not-json');
       }
 
-      const base = response.url || request.url;
+      const base = upstream || response.url || request.url;
       let documentUrl: URL;
       try {
         documentUrl = new URL(sent.url ?? wellKnownContractPath(name), base);
