@@ -33,12 +33,53 @@ export async function bundle({ tsconfig } = {}) {
     });
     return result.outputFiles[0].text;
   };
-  const [sw, main] = await Promise.all([
+  const [sw, main, contractDiff] = await Promise.all([
     bundleOne('sw.js'),
     bundleOne('main.js'),
+    bundleOne('contract-diff.js'),
   ]);
-  return { '/sw.js': sw, '/main.js': main };
+  return { '/sw.js': sw, '/main.js': main, '/contract-diff.js': contractDiff };
 }
+
+/**
+ * The billing app's invoice API and the contract it publishes. v2 nested the amount under `total`
+ * and added a currency and a payment status; a page built against v1 knows neither.
+ */
+const INVOICE_CONTRACT = {
+  skewContract: '1',
+  name: 'invoice',
+  current: 2,
+  steps: [
+    {
+      from: 1,
+      to: 2,
+      description: 'amount becomes a money object; add a payment status',
+      ops: [
+        { move: { from: 'amount', to: 'total.amount' } },
+        { default: { path: 'total.currency', value: 'USD' } },
+        { default: { path: 'status', value: 'open' } },
+      ],
+    },
+  ],
+};
+const INVOICE_CONTRACT_PATH = '/billing-app/.well-known/skew/contracts/invoice';
+const API = {
+  // what the billing app serves today
+  '/billing-app/api/invoice': {
+    version: 2,
+    body: {
+      id: 'inv-7',
+      customer: 'Acme',
+      total: { amount: 120, currency: 'EUR' },
+      status: 'paid',
+    },
+  },
+  // a record still stored in the old shape
+  '/billing-app/api/invoice-archived': {
+    version: 1,
+    body: { id: 'inv-2', customer: 'Acme', amount: 80 },
+  },
+};
 
 /**
  * Starts the static server. `onRequest` sees every path it is asked for. `compress` ('zstd' or
@@ -64,6 +105,23 @@ export async function start({ port = 0, bundles, onRequest, compress } = {}) {
           'cache-control': 'no-cache',
         })
         .end(scripts[pathname]);
+      return;
+    }
+    if (pathname === INVOICE_CONTRACT_PATH) {
+      res
+        .writeHead(200, { 'content-type': 'application/json' })
+        .end(JSON.stringify(INVOICE_CONTRACT));
+      return;
+    }
+    if (API[pathname]) {
+      const { version, body } = API[pathname];
+      res
+        .writeHead(200, {
+          'content-type': 'application/json',
+          // the contract the body is in: the worker migrates it for a page that asks for another
+          'skew-contract': `<${INVOICE_CONTRACT_PATH}>; v=${version}`,
+        })
+        .end(JSON.stringify(body));
       return;
     }
     if (pathname.startsWith('/__braid/')) {

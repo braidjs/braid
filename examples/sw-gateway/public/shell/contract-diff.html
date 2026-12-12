@@ -1,0 +1,62 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>Contract diff — interpreted in the worker</title>
+    <style>
+      body {
+        font-family: system-ui, sans-serif;
+        margin: 2rem;
+        max-width: 52rem;
+      }
+      pre {
+        background: #f6f8fa;
+        padding: 0.75rem;
+        border-radius: 6px;
+        line-height: 1.5;
+      }
+      .row {
+        display: inline-block;
+        width: 100%;
+      }
+      .row.add {
+        background: #e6ffec;
+      }
+      .row.del {
+        background: #ffebe9;
+      }
+      .row[data-tag='lost'] {
+        background: #ffd8d3;
+      }
+      .row[data-tag='derived'] {
+        background: #fff5c2;
+      }
+      .badge {
+        font: 600 0.75em system-ui;
+        padding: 0 0.4em;
+        border-radius: 3px;
+        background: #0001;
+      }
+      .summary {
+        color: #555;
+      }
+    </style>
+    <script type="module" src="/contract-diff.js"></script>
+  </head>
+  <body>
+    <header>Shell — served as a static file</header>
+    <nav>
+      <a href="/">Home</a> · <a href="/billing">Billing (pierced)</a> · Contract
+      diff
+    </nav>
+    <p>
+      This page was built against <strong>v1</strong> of the billing app's
+      <code>invoice</code> contract. It sends
+      <code>skew-accept-contract: invoice; v=1</code>; the service worker
+      fetches the contract the billing app publishes, migrates the payload, and
+      reports what was lost or guessed. The page carries no interpreter.
+    </p>
+    <section id="downgrade"></section>
+    <section id="upgrade"></section>
+  </body>
+</html>
