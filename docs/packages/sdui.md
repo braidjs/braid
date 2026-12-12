@@ -330,6 +330,60 @@ Change kinds: `added`, `removed`, `moved`, `content` (with the changed paths), `
 
 ---
 
+## Interpreting payloads on the server: `@braidlabs/sdui/interpret`
+
+A client built against v1 of a contract that receives a v2 payload can cure it itself, with `@braidlabs/contract`'s `readResolving`. That puts a lens interpreter in every client. This entry moves the interpretation to the server, or to a gateway in front of it. The client names the version it was built for and receives that version, with the contract diff (what was lost, what was guessed) reported beside it.
+
+The entry is only the interpreter: `migrate` and the three helpers it needs. A test bundles it and fails if catalog, projection, A2UI or web code comes along, so a gateway can carry it without the rest of sdui.
+
+```ts
+import { createContractInterpreter, interpretPayload } from '@braidlabs/sdui/interpret';
+
+// the pure function: the same result as `migrate`
+const result = interpretPayload(contractDoc, payload, 2, 1);
+// { ok: true, value, lossyPaths: ['liquidity.tier'], derivedPaths: [] }
+
+// the HTTP layer, for a gateway or a server
+const contracts = createContractInterpreter();
+const response = await contracts.interpret(request, upstreamResponse);
+```
+
+`createContractInterpreter()` reads the request's `skew-accept-contract` header, a comma-separated list in the `skew-contract` format:
+
+```http
+GET /api/funds/1
+skew-accept-contract: portfolio-fund; v=1
+
+HTTP/1.1 200 OK
+content-type: application/json
+skew-contract: </.well-known/skew/contracts/portfolio-fund>; v=1
+skew-downgraded-from: 2
+skew-lossy-paths: liquidity.tier
+vary: skew-accept-contract
+```
+
+When the response is JSON and carries a `skew-contract` naming the same contract at another version, the interpreter does three things. It fetches the contract document, migrates the body, and answers with:
+
+| Header                                       | Meaning                                                                                                                                          |
+| :------------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `skew-contract`                              | The same reference, at the version the client accepted                                                                                           |
+| `skew-downgraded-from`, `skew-upgraded-from` | The version the payload had                                                                                                                      |
+| `skew-lossy-paths`                           | What the older shape has no room for, as paths at the original version. Each path percent-encoded, comma-separated (`parsePathsHeader` reads it) |
+| `skew-derived-paths`                         | What the steps filled in with a guess                                                                                                            |
+| `skew-paths-truncated: ?1`                   | A list was cut to `maxPathsHeaderLength` (default 4096 characters)                                                                               |
+| `vary: skew-accept-contract`                 | On every response that carries a contract, migrated or not, so a cache never serves one client's version to another                              |
+
+The ETag becomes weak and `content-length` and `content-encoding` are dropped, since the bytes changed.
+
+- **Documents come from the response's own origin only.** The URL its `skew-contract` links, or the well-known path for a bare name, is resolved against the response's URL. A document on another origin is never fetched, and redirects are refused. Documents are cached and revalidated with their ETags.
+- **A response that cannot be migrated is passed through byte for byte** with `skew-contract-error` set to one of `gap`, `threw`, `range`, `unreachable`, `cross-origin`, `name-mismatch`, `too-large` (over `maxBodyBytes`, default 1 MiB) or `not-json`. A client that still carries `readResolving` can fall back to it.
+- **`code` steps** run when the host supplies them, by contract name: `createContractInterpreter({ codeSteps: { 'portfolio-fund': { 'split-name': { up, down } } } })`.
+- **Bound values are not data here.** As in projection, a migration refuses to change a `{ "@path" }` or `{ "@call" }` value. A plain API payload has none.
+
+Both gateways take the interpreter as their `contracts` option, see [the gateway](./gateway.md#contract-interpretation-opt-in) and [the service-worker gateway](./sw.md#contract-interpretation). To show the diff in a UI, fetch the payload as sent and as accepted, and lay the two out with `@braidlabs/studio`'s `diffPayloads(before, after, { lossyPaths, derivedPaths })`. That is a renderer, not an interpreter. [`examples/sw-gateway`](https://github.com/braidjs/braid/tree/main/examples/sw-gateway)'s `/contract-diff.html` does this.
+
+---
+
 ## The `sdui` command
 
 ```bash

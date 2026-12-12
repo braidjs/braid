@@ -45,6 +45,12 @@ Two subpaths make [A2UI v1.0](https://a2ui.org/specification/v1.0-a2ui/) first-c
   light DOM, where any component type can be the host's own custom element or a Braid fragment
   from another team.
 
+One more subpath carries only the contract interpreter:
+
+- **`@braidlabs/sdui/interpret`** — `interpretPayload` and `createContractInterpreter`, which
+  migrate a JSON payload to the contract version a client asks for, on the server or in a
+  gateway's `contracts` option. The client needs no interpreter of its own.
+
 `examples/concierge` shows both.
 
 `conformance/` holds the specification as data — the vectors a client in any language is checked

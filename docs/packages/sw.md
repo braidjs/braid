@@ -133,6 +133,23 @@ if (!navigator.serviceWorker.controller) {
 initBraid();
 ```
 
+### Contract interpretation
+
+The worker takes the gateway's `contracts` option too, so a page built against an older contract version gets payloads at that version without an interpreter in its bundle. The worker fetches the contract and migrates:
+
+```js
+import { setupBraidGateway } from '@braidlabs/sw/gateway';
+import { createContractInterpreter } from '@braidlabs/sdui/interpret';
+
+setupBraidGateway({ registry, contracts: createContractInterpreter() });
+
+// in the page
+const response = await fetch('/__braid/frag/billing/api/invoice', { headers: { 'skew-accept-contract': 'invoice; v=1' } });
+response.headers.get('skew-lossy-paths'); // what v1 cannot carry
+```
+
+The worker answers only what it claims, which is the Braid namespace, navigations and `braid.fetch`. So a page reaches a fragment's API through `/__braid/frag/<id>/`. The headers are described under [`@braidlabs/sdui/interpret`](./sdui.md#interpreting-payloads-on-the-server-braidlabssduiinterpret). `examples/sw-gateway`'s `/contract-diff.html` draws the result as a diff.
+
 The registry console can run against this too, including its editing views, with the registry
 API composed into the worker: see
 [the console behind the service-worker gateway](./console.md#behind-the-service-worker-gateway).
