@@ -1,6 +1,7 @@
 /*!
  * @license MIT
  * Contains code derived from web-fragments, https://github.com/web-fragments/web-fragments
+ * Modifications copyright (c) 2026 the Braid authors, also under the MIT License (see LICENSE).
  *
  * Copyright (c) Web Fragment Authors
  *
