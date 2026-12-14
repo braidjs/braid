@@ -27,7 +27,8 @@
         "main": "libs/core/src/index.ts",
         "tsConfig": "libs/core/tsconfig.build.json",
         "assets": [
-          "libs/core/*.md"
+          "libs/core/*.md",
+          { "input": ".", "glob": "LICENSE", "output": "." }
         ]
       }
     },
