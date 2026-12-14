@@ -19,7 +19,7 @@
         "outputPath": "dist/libs/studio",
         "main": "libs/studio/src/index.ts",
         "tsConfig": "libs/studio/tsconfig.lib.json",
-        "assets": ["libs/studio/*.md"]
+        "assets": ["libs/studio/*.md", { "input": ".", "glob": "LICENSE", "output": "." }]
       }
     },
     "nx-release-publish": { "options": { "packageRoot": "dist/{projectRoot}" } },

@@ -27,7 +27,8 @@
         "main": "libs/contract/src/index.ts",
         "tsConfig": "libs/contract/tsconfig.build.json",
         "assets": [
-          "libs/contract/*.md"
+          "libs/contract/*.md",
+          { "input": ".", "glob": "LICENSE", "output": "." }
         ]
       }
     },
