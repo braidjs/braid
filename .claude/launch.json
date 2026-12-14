@@ -2,6 +2,12 @@
   "version": "0.0.1",
   "configurations": [
     {
+      "name": "braid-poc",
+      "runtimeExecutable": "node",
+      "runtimeArgs": ["tools/braid-poc/run.mjs"],
+      "port": 4500
+    },
+    {
       "name": "site",
       "runtimeExecutable": "node",
       "runtimeArgs": [
