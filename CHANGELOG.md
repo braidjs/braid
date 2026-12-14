@@ -1,3 +1,13 @@
+## 0.11.2 (2026-12-14)
+
+### 📜 Licensing
+
+- Every published `@braidlabs` package now ships the project's `LICENSE` file, which 0.11.0 packages lacked.
+- `LICENSE` now carries the MIT notice of [web-fragments](https://github.com/web-fragments/web-fragments) (© Web Fragment Authors), from which parts of `@braidlabs/core` are derived. Each derived source file in `@braidlabs/core` keeps that notice in a license header, in the published `.js` and `.d.ts` files too.
+- The release check now refuses to publish a package without `LICENSE`, or `@braidlabs/core` without the web-fragments notice.
+
+No code behaviour changed. Version 0.11.1 was skipped: its release run failed partway, and only `@braidlabs/build@0.11.1` was published.
+
 ## 0.11.0 (2026-12-09)
 
 ### 🚀 Features
