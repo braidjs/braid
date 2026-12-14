@@ -211,7 +211,22 @@ export default defineConfig({
           },
         ],
       },
+      {
+        text: 'About',
+        items: [
+          { text: 'Acknowledgements & licenses', link: '/acknowledgements' },
+        ],
+      },
     ],
+
+    // VitePress shows the footer only on pages without a sidebar; the sidebar's About group
+    // carries the same link everywhere else.
+    footer: {
+      message:
+        'Released under the MIT License. Includes code derived from ' +
+        '<a href="https://github.com/web-fragments/web-fragments">web-fragments</a> (MIT, © Web Fragment Authors). ' +
+        `<a href="${process.env.DOCS_BASE ?? '/braid/'}acknowledgements">Acknowledgements &amp; licenses</a>`,
+    },
 
     socialLinks: [{ icon: 'github', link: 'https://github.com/braidjs/braid' }],
     search: { provider: 'local' },

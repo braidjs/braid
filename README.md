@@ -53,8 +53,9 @@
 - **Says which mechanism to use.** Props, context, channels, durable events, intents, FDC3: the
   [events and data guide](docs/events-and-data.md) starts from the problem and shows the tradeoffs.
 
-Braid is a successor to [web-fragments](https://github.com/web-fragments/web-fragments), and builds
-on its core idea.
+Braid is a successor to [web-fragments](https://github.com/web-fragments/web-fragments): it builds
+on that project's core idea, and parts of its compat adapter are derived from web-fragments code
+(see [License and acknowledgements](#license-and-acknowledgements)).
 
 ## A quick look
 
@@ -157,6 +158,11 @@ npm run audit:cve    # fails on new high or critical CVEs; also runs in CI
 Releases run from the **Release** workflow. While the major version is 0, pass an exact version
 (for example `0.5.0`); a `minor` bump would publish a patch.
 
-## License
+## License and acknowledgements
 
-MIT
+Braid is MIT licensed; see [LICENSE](LICENSE).
+
+Parts of `@braidlabs/core` (the compat adapter in `libs/core/src/compat/` and the realm manager in
+`libs/core/src/realm/`) are derived from [web-fragments](https://github.com/web-fragments/web-fragments),
+Copyright (c) Web Fragment Authors, MIT licensed. Its full notice is in [LICENSE](LICENSE), at the
+top of each derived file, and on the [acknowledgements page](https://braidjs.github.io/braid/acknowledgements).

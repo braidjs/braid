@@ -123,3 +123,9 @@ manifest for `legacy-billing`. No fragment code is required.
 | fragment scripts        | born-inert `type` shadowing traps until activation                                       |
 
 All interception is strictly confined to the fragment's own realm and shadow DOM boundary.
+
+## License and acknowledgements
+
+MIT; see `LICENSE` in this package. The compat adapter and realm manager contain code derived
+from [web-fragments](https://github.com/web-fragments/web-fragments), Copyright (c) Web Fragment
+Authors, MIT licensed. The full notice is in `LICENSE` and at the top of each derived file.
