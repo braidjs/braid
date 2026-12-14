@@ -27,7 +27,8 @@
         "main": "libs/braid-console/src/index.ts",
         "tsConfig": "libs/braid-console/tsconfig.build.json",
         "assets": [
-          "libs/braid-console/*.md"
+          "libs/braid-console/*.md",
+          { "input": ".", "glob": "LICENSE", "output": "." }
         ]
       }
     },

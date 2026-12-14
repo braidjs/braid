@@ -19,7 +19,7 @@
         "outputPath": "dist/libs/braid-fdc3",
         "main": "libs/braid-fdc3/src/index.ts",
         "tsConfig": "libs/braid-fdc3/tsconfig.build.json",
-        "assets": ["libs/braid-fdc3/*.md"]
+        "assets": ["libs/braid-fdc3/*.md", { "input": ".", "glob": "LICENSE", "output": "." }]
       }
     },
     "nx-release-publish": {

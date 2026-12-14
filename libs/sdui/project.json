@@ -21,6 +21,7 @@
         "tsConfig": "libs/sdui/tsconfig.build.json",
         "assets": [
           "libs/sdui/*.md",
+          { "input": ".", "glob": "LICENSE", "output": "." },
           {
             "input": "libs/sdui/conformance",
             "glob": "**/*",

@@ -27,7 +27,8 @@
         "main": "libs/skew/src/index.ts",
         "tsConfig": "libs/skew/tsconfig.lib.json",
         "assets": [
-          "libs/skew/*.md"
+          "libs/skew/*.md",
+          { "input": ".", "glob": "LICENSE", "output": "." }
         ]
       }
     },

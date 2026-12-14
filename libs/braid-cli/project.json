@@ -20,7 +20,7 @@
         "main": "libs/braid-cli/src/index.ts",
         "additionalEntryPoints": ["libs/braid-cli/src/bin.ts", "libs/braid-cli/src/nx/plugin.ts"],
         "tsConfig": "libs/braid-cli/tsconfig.build.json",
-        "assets": ["libs/braid-cli/*.md"]
+        "assets": ["libs/braid-cli/*.md", { "input": ".", "glob": "LICENSE", "output": "." }]
       }
     },
     "nx-release-publish": {

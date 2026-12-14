@@ -19,7 +19,7 @@
         "outputPath": "dist/libs/braid-registry",
         "main": "libs/braid-registry/src/index.ts",
         "tsConfig": "libs/braid-registry/tsconfig.build.json",
-        "assets": ["libs/braid-registry/*.md"]
+        "assets": ["libs/braid-registry/*.md", { "input": ".", "glob": "LICENSE", "output": "." }]
       }
     },
     "nx-release-publish": {
