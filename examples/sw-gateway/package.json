@@ -10,6 +10,8 @@
   "dependencies": {
     "@braidlabs/core": "^0.8.0",
     "@braidlabs/gateway": "^0.8.0",
+    "@braidlabs/sdui": "^0.11.0",
+    "@braidlabs/studio": "^0.11.0",
     "@braidlabs/sw": "^0.8.0"
   },
   "devDependencies": {

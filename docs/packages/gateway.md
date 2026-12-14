@@ -354,6 +354,22 @@ createGateway({
 - **Only Chromium implements it.** Other browsers ignore the header. The endpoint isn't available under a `basePath` yet.
 - **Testing it under automation takes care.** Chromium won't prerender while a DevTools client is attached straight to the page target, which is how Playwright attaches, and reports `PrerenderingDisabledByDevTools`. Braid's own e2e test drives Chromium over CDP through the tab target instead (`e2e/speculation-rules.e2e.ts`).
 
+## Contract interpretation (opt-in)
+
+Pass an interpreter as `contracts` and the gateway migrates JSON payloads to the contract version the client was built for, so the client carries no interpreter of its own:
+
+```ts
+import { createGateway } from '@braidlabs/gateway';
+import { createContractInterpreter } from '@braidlabs/sdui/interpret';
+
+const gateway = createGateway({ registry, contracts: createContractInterpreter() });
+```
+
+A request with `skew-accept-contract: portfolio-fund; v=1` that reaches a fragment's JSON response carrying `skew-contract: …; v=2` receives the v1 payload. `skew-downgraded-from`, `skew-lossy-paths` and `skew-derived-paths` say what the migration did, and `vary: skew-accept-contract` keeps caches apart. The contract document is fetched from the fragment endpoint's origin and nowhere else. A function endpoint, and the app's own responses, have no URL to take an origin from. For those, set the interpreter's `documentOrigin`, or they pass through unmigrated: the request's host is the client's to choose, so it is never used. What cannot be migrated passes through unchanged, with `skew-contract-error`. [`@braidlabs/sdui/interpret`](./sdui.md#interpreting-payloads-on-the-server) describes the headers.
+
+- Fragment responses are interpreted on every binding. The app's own responses are interpreted when `toFetchHandler` or `toWebMiddleware` passes a request through to it. `toNodeMiddleware` hands those to the next middleware without reading them, so under Express and Connect only fragment traffic is interpreted.
+- The gateway only types the option (`ContractInterpreter`), so it gains no dependency. Only the interpreter is bundled, none of the rest of sdui.
+
 ## Realm network policy (opt-in)
 
 A manifest's `capabilities.network` lists the origins a fragment is expected to talk to. On the

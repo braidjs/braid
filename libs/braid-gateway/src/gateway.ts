@@ -77,9 +77,40 @@ import {
 /** The statuses a fragment answers with when it wants the request to go somewhere else. 304 is not one. */
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 
+/**
+ * Rewrites a response before the gateway sends it — the shape of `createContractInterpreter()`
+ * from `@braidlabs/sdui/interpret`. Typed here so the gateway depends on no interpreter.
+ */
+export interface ContractInterpreter {
+  /**
+   * @param upstream the URL the response came from, when `response.url` cannot say: the gateway
+   *                 rebuilds a fragment's response, and passes its endpoint URL here.
+   */
+  interpret(request: Request, response: Response, upstream?: string): Promise<Response>;
+}
+
 export interface GatewayOptions {
   /** The fragment registry: inline manifests, a JSON URL, or an async loader. */
   registry: RegistrySource;
+  /**
+   * Interprets contract payloads on their way to the client, so a client built against an older
+   * contract version needs no interpreter of its own. A fragment's responses go past it, and the
+   * app's when `toFetchHandler` or `toWebMiddleware` passes a request through to it.
+   *
+   * ```ts
+   * import { createContractInterpreter } from '@braidlabs/sdui/interpret';
+   *
+   * const gateway = createGateway({ registry, contracts: createContractInterpreter() });
+   * ```
+   *
+   * A request that sends `skew-accept-contract: portfolio-fund; v=1` and reaches a JSON response
+   * carrying `skew-contract: …; v=2` receives the v1 payload, with `skew-downgraded-from` and the
+   * lost and guessed paths in `skew-lossy-paths` and `skew-derived-paths`. Off by default.
+   *
+   * `toNodeMiddleware` hands requests the gateway does not own to the next middleware without
+   * reading its response, so there only fragment traffic is interpreted.
+   */
+  contracts?: ContractInterpreter;
   /**
    * Reload the registry source every this many milliseconds, and serve what it returns from then
    * on — a re-pin goes live without a restart.
@@ -447,6 +478,13 @@ export interface BraidGateway {
   pageHeaders(request: Request): Record<string, string> | null;
 
   /**
+   * The app's response to a request `handle` left to it, as the gateway sends it on: through
+   * {@link GatewayOptions.contracts} when that is set, otherwise unchanged. A binding that reads
+   * the app's response calls it on every response it passes through.
+   */
+  interpretContract?(request: Request, response: Response): Promise<Response>;
+
+  /**
    * Resolves a websocket upgrade addressed to a fragment.
    *
    * Dev servers push reloads over websockets, and live apps use them for real work. Both are
@@ -496,6 +534,7 @@ export function createGateway(options: GatewayOptions): BraidGateway {
   // Production unless asked: development skips access rules, so it must never be what a
   // deployment gets for forgetting an option.
   const mode = options.mode ?? 'production';
+  const contracts = options.contracts;
   const pierceCacheControl = options.pierceCacheControl ?? 'private';
   const realmPolicy = options.realmPolicy;
   if (realmPolicy !== undefined && realmPolicy !== 'report' && realmPolicy !== 'enforce') {
@@ -724,6 +763,10 @@ export function createGateway(options: GatewayOptions): BraidGateway {
   return {
     refreshRegistry,
     pageHeaders,
+
+    interpretContract(request: Request, response: Response): Promise<Response> {
+      return contracts ? contracts.interpret(request, response) : Promise.resolve(response);
+    },
 
     close() {
       closed = true;
@@ -1066,8 +1109,14 @@ export function createGateway(options: GatewayOptions): BraidGateway {
       forwarded.headers.delete('content-length');
       forwarded.headers.delete('content-encoding');
       forwarded.headers.set('content-type', 'text/html; charset=utf-8');
+      return forwarded;
     }
-    return forwarded;
+    // A fragment's API answers in its own contract versions; the client may be built for others.
+    // A string endpoint's URL goes along, because the rebuilt response no longer carries it. A
+    // function endpoint's request URL is the gateway's own, built from the client's Host header,
+    // so it vouches for nothing: the interpreter's `documentOrigin` decides, or nothing does.
+    if (!contracts) return forwarded;
+    return contracts.interpret(request, forwarded, typeof fragment.endpoint === 'string' ? result.fragmentRequestUrl.href : undefined);
   }
 
   /**
@@ -1883,10 +1932,14 @@ export function toFetchHandler(
   };
 }
 
-/** The app's own response to a request the gateway passed to it, with the gateway's page headers. */
-function passThrough(gateway: BraidGateway, request: Request, response: Response): Response {
-  const headers = isOpaque(response) ? null : gateway.pageHeaders(request);
-  return headers ? withHeaders(response, headers) : response;
+/**
+ * The app's own response to a request the gateway passed to it, with the gateway's page headers,
+ * past the contract interpreter when there is one.
+ */
+async function passThrough(gateway: BraidGateway, request: Request, response: Response): Promise<Response> {
+  const interpreted = gateway.interpretContract ? await gateway.interpretContract(request, response) : response;
+  const headers = isOpaque(interpreted) ? null : gateway.pageHeaders(request);
+  return headers ? withHeaders(interpreted, headers) : interpreted;
 }
 
 /** Memoizes an async thunk so the wrapped work happens at most once. */
