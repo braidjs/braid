@@ -14,6 +14,9 @@ import { defineConfig } from 'vitepress';
  * bundled as CJS and fails to require these ESM-only packages. The extension forces ESM here
  * without making the whole Nx workspace ESM.
  */
+// Normalized to one trailing slash: the footer builds a link from it, and VitePress itself adds one.
+const base = (process.env.DOCS_BASE ?? '/braid/').replace(/\/?$/, '/');
+
 export default defineConfig({
   title: 'Braid',
   description: 'Many apps. One page. One accessibility tree.',
@@ -21,7 +24,7 @@ export default defineConfig({
   // Project pages live under /<repo>/, so every asset and link URL needs that prefix — get it
   // wrong and the site renders as unstyled HTML because the CSS 404s. Overridable so a fork,
   // a rename, or a custom domain (where base is '/') does not need a code change.
-  base: process.env.DOCS_BASE ?? '/braid/',
+  base,
 
   // Planning documents are internal roadmap, not reference material. Excluded deliberately
   // rather than by oversight — publishing them is a decision, not a side effect.
@@ -225,7 +228,7 @@ export default defineConfig({
       message:
         'Released under the MIT License. Includes code derived from ' +
         '<a href="https://github.com/web-fragments/web-fragments">web-fragments</a> (MIT, © Web Fragment Authors). ' +
-        `<a href="${process.env.DOCS_BASE ?? '/braid/'}acknowledgements">Acknowledgements &amp; licenses</a>`,
+        `<a href="${base}acknowledgements">Acknowledgements &amp; licenses</a>`,
     },
 
     socialLinks: [{ icon: 'github', link: 'https://github.com/braidjs/braid' }],

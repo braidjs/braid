@@ -5,10 +5,12 @@ Braid is MIT licensed. See [LICENSE](https://github.com/braidjs/braid/blob/main/
 ## web-fragments
 
 Braid began as a successor to [web-fragments](https://github.com/web-fragments/web-fragments),
-and some of its code is derived from that project. That includes the compat adapter's realm patches,
-script execution, fragment boundary and document facade in `libs/core/src/compat/`, and the realm
-manager in `libs/core/src/realm/`. Each of those files carries the notice below at its top, and so
-do the compiled files published in `@braidlabs/core`.
+and some of its code is derived from that project: parts of the compat adapter (realm patches,
+script execution, the fragment boundary, the document facade and its WebIDL surface), the realm
+manager, and their selector and assertion utilities, all in `@braidlabs/core`. Every source file
+that contains web-fragments code carries the notice below at its top, and so do the compiled files
+published in `@braidlabs/core`. The gateway was written anew, but its design follows the
+web-fragments gateway.
 
 Thank you to the web-fragments authors for the idea and the code.
 

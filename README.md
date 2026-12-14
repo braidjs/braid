@@ -162,7 +162,8 @@ Releases run from the **Release** workflow. While the major version is 0, pass a
 
 Braid is MIT licensed; see [LICENSE](LICENSE).
 
-Parts of `@braidlabs/core` (the compat adapter in `libs/core/src/compat/` and the realm manager in
-`libs/core/src/realm/`) are derived from [web-fragments](https://github.com/web-fragments/web-fragments),
-Copyright (c) Web Fragment Authors, MIT licensed. Its full notice is in [LICENSE](LICENSE), at the
-top of each derived file, and on the [acknowledgements page](https://braidjs.github.io/braid/acknowledgements).
+Parts of `@braidlabs/core` (in its compat adapter, realm manager and their utilities) are derived
+from [web-fragments](https://github.com/web-fragments/web-fragments), Copyright (c) Web Fragment
+Authors, MIT licensed. Each file that contains web-fragments code carries its full notice at the
+top; the notice is also in [LICENSE](LICENSE) and on the
+[acknowledgements page](https://braidjs.github.io/braid/acknowledgements).

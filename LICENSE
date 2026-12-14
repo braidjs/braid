@@ -24,10 +24,11 @@ SOFTWARE.
 
 Third-party notices
 
-Portions of this software (chiefly the compat adapter in libs/core/src/compat/
-and the realm manager in libs/core/src/realm/) are derived from web-fragments,
-https://github.com/web-fragments/web-fragments, which is distributed under the
-following license:
+Portions of this software are derived from web-fragments,
+https://github.com/web-fragments/web-fragments. Every source file that contains
+web-fragments code carries this notice at its top; they are parts of the compat
+adapter, the realm manager and their utilities in libs/core/src/. web-fragments
+is distributed under the following license:
 
 MIT License
 

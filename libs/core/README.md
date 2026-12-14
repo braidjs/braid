@@ -126,6 +126,7 @@ All interception is strictly confined to the fragment's own realm and shadow DOM
 
 ## License and acknowledgements
 
-MIT; see `LICENSE` in this package. The compat adapter and realm manager contain code derived
-from [web-fragments](https://github.com/web-fragments/web-fragments), Copyright (c) Web Fragment
-Authors, MIT licensed. The full notice is in `LICENSE` and at the top of each derived file.
+MIT; see `LICENSE` in this package. Parts of the compat adapter, the realm manager and their
+utilities are derived from [web-fragments](https://github.com/web-fragments/web-fragments),
+Copyright (c) Web Fragment Authors, MIT licensed. The full notice is in `LICENSE` and at the top of
+each file that contains web-fragments code.
