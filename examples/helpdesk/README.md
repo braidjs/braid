@@ -14,6 +14,27 @@ UI the two ways an MCP server can, and both end up in Helpdesk's page. Neither g
 There is no model. The assistant is a script that calls the tool a model would have chosen, so the
 example runs offline and the same way every time.
 
+## Try it live
+
+<https://helpdesk-953626652416.us-central1.run.app/>
+
+It runs on Google Cloud Run as two services built from one image: `helpdesk` for the app, and
+`helpdesk-sandbox` for the sandbox origin, which serves only `/__braid/sandbox`. Each visitor gets
+their own Freight, so one person's misbehave switch or bookings never reach another. Sessions
+expire after 30 idle minutes and are capped at 200. The services scale to zero, so the first visit
+after a quiet spell takes a few seconds. To redeploy from a checkout (needs `gcloud` signed in):
+
+```bash
+examples/helpdesk/deploy/deploy.sh
+```
+
+`PROJECT` and `REGION` override the defaults (`braid-demos-helpdesk`, `us-central1`). To check a
+deployment, run the deploy e2e against it:
+
+```bash
+HELPDESK_LIVE_URL=https://helpdesk-953626652416.us-central1.run.app/ HELPDESK_LIVE_SANDBOX=https://helpdesk-sandbox-953626652416.us-central1.run.app npx vitest run --config e2e/vitest.config.mts helpdesk-deploy
+```
+
 ## Run it
 
 From inside a Braid checkout:
